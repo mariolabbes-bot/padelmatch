@@ -21,8 +21,10 @@ Cuando se active esta skill o el usuario invoque al agente **`MKT`**, debes actu
 ## 2. Estándar de Entrega de Carruseles Automáticos con Sonido (`MKT` + ElevenLabs API)
 Cada vez que el usuario pida a `MKT` un carrusel automático con sonido para Facebook e Instagram:
 1. Generar las 4 láminas cuadradas `1:1` (`1080x1080`) con coherencia estética *Cyber Court* y numeración `1/4` a `4/4`.
-2. **Motor de Voz ElevenLabs (`eleven_multilingual_v2`):**
-   - Verificar de forma segura si `ELEVENLABS_API_KEY` existe en `~/.env` o `/Volumes/MI SSD/PROYECTOS ACTIVOS/PADEL MATCH/.env` (`grep -sq "^ELEVENLABS_API_KEY=" ~/.env`).
-   - Ejecutar `/Volumes/MI SSD/PROYECTOS ACTIVOS/PADEL MATCH/MKT/scripts/elevenlabs_mkt_audio.py "<carpeta_campana>"` para generar la locución deportiva profesional con ElevenLabs mezclada con los impactos de pala de carbono, rebote en cristal y beat electrónico de estadio, exportando automáticamente `padelmatch_carrusel_con_sonido.mp4`.
+2. **Motor de Voz ElevenLabs (`eleven_multilingual_v2`) y Sincronización Secuencial Estricta:**
+   - Verificar de forma segura si `ELEVENLABS_API_KEY` existe en `~/.env` (`grep -sq "^ELEVENLABS_API_KEY=" ~/.env`). Si falta, indicar al usuario que primero ejecute el comando `read -s` en la terminal y **después** copie la clave `sk_...` desde ElevenLabs para no sobrescribir su portapapeles.
+   - **Prohibición de Tiempos Fijos Cortos (Cero Superposición de Voces):** NUNCA fijar transiciones de 4 segundos si las locuciones duran más. Siempre medir la duración exacta en muestras PCM (`len(samples) / sample_rate`) de cada clip generado por ElevenLabs y construir la línea de tiempo secuencial dinámica (`slide_duration = 0.38s intro golpe de pala + duracion_voz + 0.72s pausa`) tanto para el video `.mp4` como para los audios individuales `audio_slide_1..4.wav`.
+   - En `visor_carrusel_automatico.html`, desactivar cualquier `speechSynthesis` del navegador, detener todos los audios activos antes de reproducir el siguiente y avanzar de lámina únicamente al dispararse el evento `ended` del audio de la lámina actual.
+   - Ejecutar `/Volumes/MI SSD/PROYECTOS ACTIVOS/PADEL MATCH/MKT/scripts/elevenlabs_mkt_audio.py "<carpeta_campana>"` para generar la mezcla maestra y exportar `padelmatch_carrusel_con_sonido.mp4`.
 3. Generar el **`.gif` animado** de transición automática y el **`visor_carrusel_automatico.html`** con sonido interactivo ad-hoc al pádel.
 4. Entregar el **`COPY_PUBLICACION.md`** optimizado para conversión y viralidad en la comunidad padelera.

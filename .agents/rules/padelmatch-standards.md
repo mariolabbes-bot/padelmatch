@@ -13,7 +13,7 @@
   - `[data-theme='night']`: Fondo carbón profundo (`#070a10`) con resplandor neón verde pádel (`#00E676`) y azul zafiro (`#00B0FF`).
 - **Diseño Sólido y Glassmorphism Minimalista (Reglas Estrictas):**
   - **Cero Degradados Sucios en Fondo Claro:** Prohibido el uso de degradados oscuros o radiales en contenedores principales y tarjetas en modo claro. Los fondos deben ser limpios y uniformes.
-  - **Inputs y Selects Nítidos:** Todos los campos de entrada deben tener fondo blanco sólido (`var(--bg-input, #ffffff)`), borde nítido de `1.5px solid var(--border-medium)` y texto de contraste total `var(--text-main)`. Queda prohibido el uso de `rgba(0, 0, 0, 0.35)` sobre fondos claros.
+  - **Inputs, Listbox y Selects de Alto Contraste (Día y Noche):** Toda caja, input, select o listbox con fondo blanco (`var(--bg-input, #ffffff)` o `#ffffff`) DEBE forzar texto oscuro carbón de alto contraste (`color: '#0f172a'`, `fontWeight: 600`) y placeholder `#64748b`, NUNCA `var(--text-main)` (ya que en modo noche `--text-main` es blanco `#f8fafc` y vuelve invisible la letra). En CSS global se debe mantener `select, select option, select optgroup { background-color: #ffffff !important; color: #0f172a !important; font-weight: 600 !important; }`.
   - **Prohibición de `color: '#fff'` Residual:** Nunca hardcodear texto blanco en modales, inputs o tarjetas sin verificar el contraste contra el fondo blanco del modo día. Usar siempre `var(--text-main)` y `var(--text-muted)`.
   - **Jerarquía con Franjas Deportivas:** Destacar tarjetas y paneles importantes mediante bordes de acento sólido (`borderLeft: 4px solid var(--team1-primary)` o `var(--gold-primary)`), en lugar de cajas con degradados densos que degradan la legibilidad.
 - **Componentes:**
@@ -63,7 +63,9 @@
 
 ## 9. Guardarraíles de Git y Pre-Despliegue
 - **Archivos Grandes:** NUNCA añadir al staging de Git archivos superiores a 50 MB (incluirlos siempre en `.gitignore`).
-- **Verificación Pre-Deploy:** Antes de cualquier push o despliegue a Firebase Hosting, deben pasar todas las suites de test y el build limpio:
+- **Despliegue Oficial a Producción (`https://padelmatch.web.app`):**
+  - El entorno real de producción reside en **Firebase Hosting** (proyecto `sync-593d0`, target `padelmatch`). Un simple `git push origin main` NO actualiza `padelmatch.web.app`. Siempre que el usuario pida subir a producción, se debe ejecutar explícitamente `firebase deploy --only hosting` (y `firestore:rules` cuando cambien colecciones como `direct_chats` o `notifications`) además de `git push origin main`.
+- **Verificación Pre-Deploy:** Antes de cualquier despliegue a Firebase Hosting, deben pasar todas las suites de test y el build limpio:
   1. `npx tsx src/engine/testFlow.ts`
   2. `npx tsx src/engine/testSocial.ts` (Red social atlética, mensajería y privacidad)
   3. `npx tsx src/engine/testMonetization.ts`
@@ -83,7 +85,13 @@
   - Publicaciones centradas en eventos de clubes, actividades de partners y partidos completados, con soporte de reacciones deportivas nativas (`👏 Chócala`, `🔥 Puntazo`).
 
 ## 11. Periféricos Bluetooth y Smartwatches (Apple Watch & Galaxy Watch)
-- **Debounce y Prevención de Eventos Fantasma:**
-  - Todo evento de teclado o tecla multimedia proveniente de controles Bluetooth o smartwatches debe tener un filtro de rebote (debouncing de mínimo 350ms).
+- **Debounce Inteligente y Botón Central Universal de Deshacer (`undo`):**
+  - El filtro de debounce (`450ms`) solo debe descartar comandos duplicados consecutivos de la **misma acción** (`command === this.lastCommand`), permitiendo siempre que el comando `'undo'` se ejecute de inmediato tras un punto anotado por error.
+  - Tanto en Apple Watch (watchOS) como en Samsung Galaxy Watch (Tizen / Wear OS), el botón central del reproductor multimedia puede emitir `'pause'`, `'play'` o `'stop'`. Los tres eventos deben enrutarse a `handleCenterMediaButton` para disparar `'undo'` siempre que el sintetizador de voz no esté hablando activamente (`!isTTSSpeaking`).
+- **Blindaje contra Recolección de Basura (GC) de WebKit en TTS (`ttsService.ts`):**
+  - En iOS Safari, mantener siempre una referencia global viva a `SpeechSynthesisUtterance` (`window.__padelActiveSpeechUtterance`) y un temporizador de seguridad máximo (`3000ms`) para garantizar que `isSpeaking` siempre regrese a `false` aunque Safari omita el evento `onend`.
+- **Supervivencia en Cancha con Parlante Bluetooth + Reloj (`wakeLock.ts` & `smartwatchService.ts`):**
+  - **Wake Lock Dual iOS:** Re-adquirir `navigator.wakeLock` en `touchstart`, `click` y `visibilitychange`, acompañado de un micro-video HTML5 `playsinline muted loop` invisible (`NoSleep` fallback) para impedir que el iPhone apague la pantalla en la puerta de la cancha.
+  - **Anti-Standby A2DP y Auto-Resurrección:** Mantener un oscilador Web Audio sub-audible (`30 Hz`, ganancia `0.0008`) para evitar que los parlantes Bluetooth entren en reposo por silencio digital (`0 dB`), junto con reintentos escalonados (`80ms`, `280ms`, `650ms`) tras cada locución TTS y un *watchdog* cada `2.5s` que reactive `/silence.wav` si iOS lo pausa.
 - **Separación de Lógica de Marcador:**
   - La acción de incremento de puntos para Pareja 1 o Pareja 2 no debe desencadenar reducciones de puntaje ni reseteos accidentales de set.
