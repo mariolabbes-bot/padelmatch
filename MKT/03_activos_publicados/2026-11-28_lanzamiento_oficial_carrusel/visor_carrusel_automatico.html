@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PADELMATCH — Carrusel Automático con Sonido Deportivo (Facebook & Instagram)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 50% 15%, #141d30 0%, #070a10 75%);
+      color: #f8fafc;
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+    .header-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0, 230, 118, 0.12);
+      border: 1px solid rgba(0, 230, 118, 0.4);
+      color: #00e676;
+      font-size: 0.75rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 6px 14px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: clamp(1.35rem, 3.5vw, 1.85rem);
+      font-weight: 900;
+      margin-bottom: 6px;
+      text-align: center;
+      letter-spacing: -0.02em;
+    }
+    h1 span.green { color: #00e676; }
+    h1 span.cyan { color: #00b0ff; }
+    p.sub {
+      font-size: 0.88rem;
+      color: #94a3b8;
+      margin-bottom: 16px;
+      text-align: center;
+      max-width: 560px;
+    }
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+      margin-bottom: 16px;
+    }
+    .sound-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 0.85rem;
+      cursor: pointer;
+      border: 1.5px solid #00e676;
+      background: linear-gradient(135deg, #00e676 0%, #00b0ff 100%);
+      color: #070a10;
+      box-shadow: 0 0 25px rgba(0, 230, 118, 0.35);
+      transition: all 0.2s ease;
+    }
+    .sound-btn:hover {
+      transform: translateY(-1px) scale(1.02);
+    }
+    .sound-btn.active {
+      background: rgba(0, 230, 118, 0.18);
+      color: #00e676;
+    }
+    .carousel-frame {
+      position: relative;
+      width: 100%;
+      max-width: 560px;
+      aspect-ratio: 1 / 1;
+      border-radius: 20px;
+      overflow: hidden;
+      border: 2px solid rgba(0, 230, 118, 0.45);
+      box-shadow: 0 25px 60px -12px rgba(0, 0, 0, 0.85), 0 0 35px rgba(0, 176, 255, 0.2);
+      background: #0e1524;
+    }
+    .slide {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transform: scale(1.04);
+      transition: opacity 0.75s cubic-bezier(0.4, 0, 0.2, 1), transform 4s ease;
+    }
+    .slide.active {
+      opacity: 1;
+      transform: scale(1);
+      z-index: 2;
+    }
+    .sound-wave-overlay {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(7, 10, 16, 0.82);
+      backdrop-filter: blur(10px);
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 230, 118, 0.4);
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: #00e676;
+    }
+    .bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 12px;
+    }
+    .bar {
+      width: 3px;
+      background: #00e676;
+      border-radius: 2px;
+      height: 4px;
+      transition: height 0.15s ease;
+    }
+    .playing .bar:nth-child(1) { animation: eq 0.6s infinite ease-in-out; }
+    .playing .bar:nth-child(2) { animation: eq 0.45s infinite ease-in-out 0.15s; }
+    .playing .bar:nth-child(3) { animation: eq 0.7s infinite ease-in-out 0.3s; }
+    @keyframes eq {
+      0%, 100% { height: 3px; }
+      50% { height: 12px; }
+    }
+    .caption-banner {
+      position: absolute;
+      bottom: 48px;
+      left: 16px;
+      right: 16px;
+      z-index: 10;
+      background: rgba(7, 10, 16, 0.82);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      padding: 8px 12px;
+      text-align: center;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .dots {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      gap: 8px;
+      background: rgba(7, 10, 16, 0.85);
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: #475569;
+      border: none;
+      cursor: pointer;
+      transition: all 0.3s ease;
+    }
+    .dot.active {
+      width: 28px;
+      background: #00e676;
+      box-shadow: 0 0 10px #00e676;
+    }
+    .nav-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 10;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 1px solid rgba(0, 230, 118, 0.5);
+      background: rgba(7, 10, 16, 0.78);
+      color: #f8fafc;
+      font-size: 1.1rem;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .nav-btn:hover { background: #00e676; color: #070a10; }
+    .nav-prev { left: 12px; }
+    .nav-next { right: 12px; }
+  </style>
+</head>
+<body>
+  <div class="header-badge">🎾 Campaña Oficial RRSS • Agente MKT</div>
+  <h1>PADEL<span class="green">MATCH</span> — Carrusel <span class="cyan">Automático con Sonido</span></h1>
+  <p class="sub">Formato 1:1 (1080×1080) para Facebook e Instagram • Incluye efectos reales de golpe de pala, rebote en cristal, ritmo electrónico de estadio y árbitro por voz</p>
+
+  <div class="controls-bar">
+    <button id="soundToggleBtn" class="sound-btn" onclick="toggleSound()">
+      🔊 ACTIVAR SONIDO DE CANCHA & ÁRBITRO POR VOZ
+    </button>
+  </div>
+
+  <div class="carousel-frame" id="frame">
+    <div class="sound-wave-overlay" id="soundStatus">
+      <div class="bars">
+        <div class="bar"></div>
+        <div class="bar"></div>
+        <div class="bar"></div>
+      </div>
+      <span id="soundLabel">SONIDO EN ESPERA (TOCA ACTIVAR)</span>
+    </div>
+
+    <img src="carrusel_1_portada.jpg" alt="Slide 1 - ¿40-30 o Iguales?" class="slide active" />
+    <img src="carrusel_2_smartwatch_voz.jpg" alt="Slide 2 - Control en tu Reloj y Árbitro por Voz" class="slide" />
+    <img src="carrusel_3_comunidad_grupos_elo.jpg" alt="Slide 3 - Grupos Múltiplos de 4 y Ranking ELO" class="slide" />
+    <img src="carrusel_4_cta_lanzamiento.jpg" alt="Slide 4 - Juega Gratis Hoy en PadelMatch" class="slide" />
+
+    <button class="nav-btn nav-prev" onclick="changeSlide(-1)">❮</button>
+    <button class="nav-btn nav-next" onclick="changeSlide(1)">❯</button>
+
+    <div class="caption-banner" id="slideCaption">
+      1/4 • ¿40-30 o Iguales? Olvídate de discutir la cuenta en la pista
+    </div>
+
+    <div class="dots">
+      <button class="dot active" onclick="goToSlide(0)"></button>
+      <button class="dot" onclick="goToSlide(1)"></button>
+      <button class="dot" onclick="goToSlide(2)"></button>
+      <button class="dot" onclick="goToSlide(3)"></button>
+    </div>
+  </div>
+
+  <script>
+    const CAPTIONS = [
+      "1/4 • ¿40-30 o Iguales? Olvídate de discutir la cuenta en la pista",
+      "2/4 • Suma y corrige puntos desde tu Apple Watch o Galaxy Watch + Árbitro por Voz",
+      "3/4 • ¿Falta 1? Grupos inteligentes en múltiplos de 4 y Ranking ELO oficial",
+      "4/4 • 3 Partidos Gratis como Anfitrión • Tus Partners entran gratis por QR"
+    ];
+
+    const VOICE_ANNOUNCEMENTS = [
+      "¡Cuarenta, treinta! Punto de oro en juego.",
+      "Marcador controlado desde tu reloj inteligente.",
+      "Cancha cerrada: cuatro de cuatro jugadores confirmados.",
+      "Entra gratis hoy en Padel Match punto web punto app."
+    ];
+
+    let current = 0;
+    let soundEnabled = false;
+    const slideAudios = [
+      new Audio('audio_slide_1.wav'),
+      new Audio('audio_slide_2.wav'),
+      new Audio('audio_slide_3.wav'),
+      new Audio('audio_slide_4.wav')
+    ];
+
+    const slides = document.querySelectorAll('.slide');
+    const dots = document.querySelectorAll('.dot');
+    const captionEl = document.getElementById('slideCaption');
+    const soundBtn = document.getElementById('soundToggleBtn');
+    const soundStatus = document.getElementById('soundStatus');
+    const soundLabel = document.getElementById('soundLabel');
+
+    let interval = setInterval(() => changeSlide(1), 5500);
+
+    function stopAllSlideAudios() {
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+      }
+      slideAudios.forEach(a => {
+        try {
+          a.pause();
+          a.currentTime = 0;
+        } catch (e) {}
+      });
+    }
+
+    // When a slide's ElevenLabs narration finishes, advance smoothly to the next slide!
+    slideAudios.forEach((audioEl, idx) => {
+      audioEl.addEventListener('ended', () => {
+        if (soundEnabled && current === idx) {
+          setTimeout(() => {
+            if (soundEnabled && current === idx) {
+              changeSlide(1);
+            }
+          }, 400);
+        }
+      });
+    });
+
+    function playCurrentSlideAudio() {
+      if (!soundEnabled) return;
+      stopAllSlideAudios();
+      const activeAudio = slideAudios[current];
+      if (activeAudio) {
+        activeAudio.currentTime = 0;
+        activeAudio.play().catch(() => {});
+      }
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      if (soundEnabled) {
+        clearInterval(interval); // Let the ElevenLabs voice completion drive the slide transitions!
+        soundBtn.textContent = '🔇 SILENCIAR VOZ ELEVENLABS & CANCHA';
+        soundBtn.classList.add('active');
+        soundStatus.classList.add('playing');
+        soundLabel.textContent = 'VOZ ELEVENLABS & SONIDO DE PISTA ACTIVOS';
+        playCurrentSlideAudio();
+      } else {
+        stopAllSlideAudios();
+        soundBtn.textContent = '🔊 ACTIVAR SONIDO DE CANCHA & VOZ ELEVENLABS';
+        soundBtn.classList.remove('active');
+        soundStatus.classList.remove('playing');
+        soundLabel.textContent = 'SONIDO SILENCIADO';
+        resetTimer();
+      }
+    }
+
+    function render() {
+      slides.forEach((s, i) => s.classList.toggle('active', i === current));
+      dots.forEach((d, i) => d.classList.toggle('active', i === current));
+      captionEl.textContent = CAPTIONS[current];
+    }
+
+    function changeSlide(step) {
+      current = (current + step + slides.length) % slides.length;
+      render();
+      if (soundEnabled) {
+        playCurrentSlideAudio();
+      } else {
+        resetTimer();
+      }
+    }
+
+    function goToSlide(idx) {
+      current = idx;
+      render();
+      if (soundEnabled) {
+        playCurrentSlideAudio();
+      } else {
+        resetTimer();
+      }
+    }
+
+    function resetTimer() {
+      clearInterval(interval);
+      if (!soundEnabled) {
+        interval = setInterval(() => changeSlide(1), 5500);
+      }
+    }
+  </script>
+</body>
+</html>
