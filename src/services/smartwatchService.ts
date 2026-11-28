@@ -16,6 +16,7 @@
  */
 
 import { ttsService } from './ttsService';
+import { wakeLockService } from './wakeLock';
 
 export interface SmartwatchState {
   isActive: boolean;
@@ -38,6 +39,11 @@ class SmartwatchService {
   // Track TTS speaking state to safely distinguish deliberate user [⏸] Pause clicks from OS audio ducking
   private isTTSSpeaking: boolean = false;
 
+  // Watchdog & Web Audio keep-alive to prevent Bluetooth A2DP/AVRCP standby on the court
+  private watchdogTimer: any = null;
+  private audioCtx: AudioContext | null = null;
+  private keepAliveOsc: OscillatorNode | null = null;
+
   // 5-second PCM 8kHz mono silent WAV base64 fallback
   private readonly FALLBACK_SILENT_WAV = 
     'data:audio/wav;base64,UklGRiRxAgBXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQBxAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
@@ -52,18 +58,84 @@ class SmartwatchService {
     try {
       ttsService.subscribeSpeakingState(isSpeaking => {
         this.isTTSSpeaking = isSpeaking;
-        // When speech finishes, if background audio was paused by iOS system ducking, resume it immediately
-        if (!isSpeaking && this.isActive && this.audioElement && this.audioElement.paused) {
-          setTimeout(() => {
-            if (this.isActive && this.audioElement && this.audioElement.paused) {
-              this.audioElement.play().catch(() => {});
-              this.forceKeepPlayingState();
-            }
-          }, 80);
+        // When speech finishes, Bluetooth speakers take 100-450ms to flush A2DP audio buffers.
+        // Schedule staggered resumptions so iOS NEVER leaves the background audio loop paused!
+        if (!isSpeaking && this.isActive) {
+          [80, 280, 650].forEach(delayMs => {
+            setTimeout(() => {
+              this.ensureAudioAlive();
+            }, delayMs);
+          });
         }
       });
     } catch (e) {
       console.warn('SmartwatchService: TTS sync setup error', e);
+    }
+  }
+
+  private ensureAudioAlive() {
+    if (!this.isActive) return;
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+    if (this.audioElement && this.audioElement.paused && !this.isTTSSpeaking) {
+      this.audioElement.play().catch(() => {});
+    }
+    this.forceKeepPlayingState();
+  }
+
+  private startKeepAliveEngine() {
+    // 1. Start Web Audio API sub-audible 30Hz carrier (gain 0.0008) so Bluetooth speakers
+    // never detect 0dB digital silence and never drop AVRCP/A2DP link into power-save standby
+    if (typeof window !== 'undefined') {
+      try {
+        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioContextClass) {
+          if (!this.audioCtx) {
+            this.audioCtx = new AudioContextClass();
+          }
+          if (this.audioCtx.state === 'suspended') {
+            this.audioCtx.resume().catch(() => {});
+          }
+          if (!this.keepAliveOsc && this.audioCtx) {
+            const osc = this.audioCtx.createOscillator();
+            const gain = this.audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = 30; // 30Hz sub-audible pulse
+            gain.gain.value = 0.0008; // Imperceptible to human ear, keeps Bluetooth DAC awake
+            osc.connect(gain);
+            gain.connect(this.audioCtx.destination);
+            osc.start();
+            this.keepAliveOsc = osc;
+          }
+        }
+      } catch {
+        // ignore Web Audio restrictions
+      }
+    }
+
+    // 2. Start 2.5s Watchdog timer to guarantee MediaSession & Audio never die during long rallies
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = setInterval(() => {
+      if (this.isActive) {
+        this.ensureAudioAlive();
+      }
+    }, 2500);
+  }
+
+  private stopKeepAliveEngine() {
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    if (this.keepAliveOsc) {
+      try {
+        this.keepAliveOsc.stop();
+        this.keepAliveOsc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.keepAliveOsc = null;
     }
   }
 
@@ -86,6 +158,26 @@ class SmartwatchService {
         audio.src = this.FALLBACK_SILENT_WAV;
       };
 
+      // CRITICAL: If iOS system, notification chime, or Bluetooth speaker routing pauses
+      // the <audio> element directly, immediately resurrect playback with staggered retries!
+      audio.addEventListener('pause', () => {
+        if (this.isActive) {
+          [100, 350, 800].forEach(delayMs => {
+            setTimeout(() => {
+              this.ensureAudioAlive();
+            }, delayMs);
+          });
+        }
+      });
+
+      audio.addEventListener('ended', () => {
+        if (this.isActive) {
+          audio.currentTime = 0.5;
+          audio.play().catch(() => {});
+          this.forceKeepPlayingState();
+        }
+      });
+
       this.audioElement = audio;
     } catch (e) {
       console.warn('SmartwatchService: audio element init error', e);
@@ -93,13 +185,17 @@ class SmartwatchService {
   }
 
   /**
-   * Activates Apple Watch background sync.
+   * Activates Apple Watch / Galaxy Watch background sync.
    * MUST be called from a user gesture (e.g. click/tap) so iOS Safari permits audio playback.
    */
   public async activate(): Promise<boolean> {
     if (!this.audioElement) {
       this.initAudioElement();
     }
+
+    // Also lock the screen awake so the iPhone on the court door never sleeps!
+    wakeLockService.requestLock().catch(() => {});
+    this.startKeepAliveEngine();
 
     try {
       if (this.audioElement) {
@@ -126,6 +222,8 @@ class SmartwatchService {
   }
 
   public deactivate() {
+    this.isActive = false;
+    this.stopKeepAliveEngine();
     if (this.audioElement) {
       try {
         this.audioElement.pause();
@@ -133,7 +231,6 @@ class SmartwatchService {
         // ignore
       }
     }
-    this.isActive = false;
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'none';
     }
