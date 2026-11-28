@@ -1,7 +1,10 @@
 import type { AppNotification } from '../types/padel';
+import { collection, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { db, cleanForFirestore } from './firebase';
 
 const NOTIFICATIONS_STORAGE_KEY = 'padelmatch_notifications_v2';
 const NOTIF_PERMISSION_KEY = 'padelmatch_push_permission_requested';
+const AUTH_SESSION_KEY = 'padelmatch_auth_session_v3';
 
 class NotificationService {
   private notifications: AppNotification[] = [];
@@ -9,6 +12,66 @@ class NotificationService {
 
   constructor() {
     this.loadFromStorage();
+    this.initFirestoreSync();
+  }
+
+  private getCurrentUserId(): string | null {
+    if (typeof localStorage === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(AUTH_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return parsed?.id || null;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  private initFirestoreSync(): void {
+    try {
+      onSnapshot(collection(db, 'notifications'), (snapshot) => {
+        let changed = false;
+        const currentUserId = this.getCurrentUserId();
+
+        snapshot.forEach(docSnap => {
+          const remote = docSnap.data() as AppNotification;
+          if (!remote || !remote.id) return;
+
+          // If notification is targeted to a specific recipient and we have a logged-in user that doesn't match, skip
+          if (remote.recipientId && currentUserId && remote.recipientId !== currentUserId) {
+            return;
+          }
+
+          const existingIdx = this.notifications.findIndex(n => n.id === remote.id);
+          if (existingIdx === -1) {
+            this.notifications.unshift(remote);
+            changed = true;
+            // Fire native notification if it just arrived for this user (within last 60s)
+            if (!remote.read && Date.now() - remote.timestamp < 60000) {
+              this.sendNativeNotification(remote.title, {
+                body: remote.body,
+                tag: remote.id
+              });
+            }
+          } else if (remote.read && !this.notifications[existingIdx].read) {
+            this.notifications[existingIdx].read = true;
+            changed = true;
+          }
+        });
+
+        if (changed) {
+          this.notifications.sort((a, b) => b.timestamp - a.timestamp);
+          this.saveToStorage();
+          this.notify();
+        }
+      }, () => {
+        // silent offline fallback
+      });
+    } catch {
+      // silent fallback
+    }
   }
 
   public isSupported(): boolean {
@@ -84,15 +147,25 @@ class NotificationService {
   }
 
   public markAsRead(id: string): void {
-    this.notifications = this.notifications.map(n => 
-      n.id === id ? { ...n, read: true } : n
-    );
+    this.notifications = this.notifications.map(n => {
+      if (n.id === id) {
+        const updated = { ...n, read: true };
+        setDoc(doc(db, 'notifications', id), { read: true }, { merge: true }).catch(() => {});
+        return updated;
+      }
+      return n;
+    });
     this.saveToStorage();
     this.notify();
   }
 
   public markAllAsRead(): void {
-    this.notifications = this.notifications.map(n => ({ ...n, read: true }));
+    this.notifications = this.notifications.map(n => {
+      if (!n.read) {
+        setDoc(doc(db, 'notifications', n.id), { read: true }, { merge: true }).catch(() => {});
+      }
+      return { ...n, read: true };
+    });
     this.saveToStorage();
     this.notify();
   }
@@ -109,11 +182,17 @@ class NotificationService {
     this.saveToStorage();
     this.notify();
 
-    // Trigger native device notification as well
-    this.sendNativeNotification(newNotif.title, {
-      body: newNotif.body,
-      tag: newNotif.id
-    });
+    // Persist to Cloud Firestore for cross-device delivery
+    setDoc(doc(db, 'notifications', newNotif.id), cleanForFirestore(newNotif)).catch(() => {});
+
+    // Trigger native device notification if broadcast or addressed to current user
+    const currentUserId = this.getCurrentUserId();
+    if (!newNotif.recipientId || !currentUserId || newNotif.recipientId === currentUserId) {
+      this.sendNativeNotification(newNotif.title, {
+        body: newNotif.body,
+        tag: newNotif.id
+      });
+    }
 
     return newNotif;
   }

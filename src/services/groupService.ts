@@ -173,6 +173,7 @@ class GroupService {
     invitedMembers.forEach(_invited => {
       notificationService.addNotification({
         type: 'friend_invite',
+        recipientId: _invited.playerId,
         title: `🎾 Te agregaron al grupo "${newGroup.name}"`,
         body: `${data.creator.name} te ha sumado como miembro al grupo de pádel "${newGroup.name}". ¡Entra a revisar las convocatorias!`,
         actionUrl: `#join-group=${newGroup.id}`

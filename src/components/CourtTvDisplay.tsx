@@ -6,6 +6,7 @@ interface Props {
   state: MatchScoreState;
   teams: { team1: Team; team2: Team };
   rules: MatchRules;
+  elapsedSeconds?: number;
   onExitTvMode: () => void;
 }
 
@@ -13,16 +14,23 @@ export const CourtTvDisplay: React.FC<Props> = ({
   state,
   teams,
   rules,
+  elapsedSeconds,
   onExitTvMode
 }) => {
-  const [matchElapsedSeconds, setMatchElapsedSeconds] = useState(0);
+  const [localElapsedSeconds, setLocalElapsedSeconds] = useState(elapsedSeconds || 0);
 
   useEffect(() => {
+    if (elapsedSeconds !== undefined) {
+      setLocalElapsedSeconds(elapsedSeconds);
+      return;
+    }
     const timer = setInterval(() => {
-      setMatchElapsedSeconds(s => s + 1);
+      setLocalElapsedSeconds(s => s + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [elapsedSeconds]);
+
+  const matchElapsedSeconds = elapsedSeconds !== undefined ? elapsedSeconds : localElapsedSeconds;
 
   const formatTimer = (totalSec: number) => {
     const hrs = Math.floor(totalSec / 3600);

@@ -193,6 +193,7 @@ export interface AppNotification {
   title: string;
   body: string;
   timestamp: number;
+  recipientId?: string;
   clubName?: string;
   category?: PlayerCategory;
   courtName?: string;

@@ -225,6 +225,28 @@ class AuthService {
     }
   }
 
+  private hashPassword(rawPassword: string): string {
+    const trimmed = (rawPassword || '').trim();
+    if (trimmed.startsWith('pmh1$')) return trimmed;
+    let h1 = 0xdeadbeef ^ trimmed.length;
+    let h2 = 0x41c6ce57 ^ trimmed.length;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return `pmh1$${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+  }
+
+  private verifyPassword(storedHash: string | undefined, inputPassword: string): boolean {
+    if (!storedHash) return false;
+    const trimmed = (inputPassword || '').trim();
+    if (storedHash === trimmed) return true; // Backwards-compatible with legacy records
+    return storedHash === this.hashPassword(trimmed);
+  }
+
   public getCurrentUser(): UserSession | null {
     return this.currentUser;
   }
@@ -243,15 +265,19 @@ class AuthService {
     this.listeners.forEach(l => l(this.currentUser));
   }
 
+  private memoryRegistry: Record<string, StoredUserCredential> = {};
+
   private getRegistry(): Record<string, StoredUserCredential> {
-    let registry: Record<string, StoredUserCredential> = {};
-    try {
-      const raw = localStorage.getItem(USERS_REGISTRY_KEY);
-      if (raw) {
-        registry = JSON.parse(raw);
+    let registry: Record<string, StoredUserCredential> = { ...this.memoryRegistry };
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(USERS_REGISTRY_KEY);
+        if (raw) {
+          registry = JSON.parse(raw);
+        }
+      } catch {
+        registry = { ...this.memoryRegistry };
       }
-    } catch {
-      registry = {};
     }
 
     // MANDATORY SEED: Ensure Mario Labbé (Founder) is ALWAYS present in registry with clean stats
@@ -279,6 +305,8 @@ class AuthService {
   }
 
   private saveRegistry(registry: Record<string, StoredUserCredential>) {
+    this.memoryRegistry = { ...registry };
+    if (typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(USERS_REGISTRY_KEY, JSON.stringify(registry));
     } catch (e) {
@@ -365,7 +393,7 @@ class AuthService {
       name: trimmedName,
       email: trimmedEmail,
       phone: trimmedPhone,
-      passwordHash: trimmedPassword,
+      passwordHash: this.hashPassword(trimmedPassword),
       category: data.category,
       favoritePosition: data.favoritePosition,
       dominantHand: data.dominantHand || 'diestro',
@@ -512,12 +540,19 @@ class AuthService {
           };
         }
       } else {
-        // Validate password
-        if (userRecord.passwordHash !== trimmedPassword) {
+        // Validate password (supports both hashed and legacy plain text)
+        if (!this.verifyPassword(userRecord.passwordHash, trimmedPassword)) {
           return { 
             success: false, 
             error: 'Contraseña incorrecta. Puedes restablecerla abajo con 1 clic.' 
           };
+        }
+        // Transparently migrate legacy plain-text password to hash
+        const hashed = this.hashPassword(trimmedPassword);
+        if (userRecord.passwordHash !== hashed) {
+          userRecord.passwordHash = hashed;
+          this.saveRegistry(registry);
+          setDoc(doc(db, 'users', trimmedEmail), { passwordHash: hashed }, { merge: true }).catch(() => {});
         }
       }
     }
@@ -577,9 +612,10 @@ class AuthService {
       });
     }
 
-    userRecord.passwordHash = trimmedPassword;
+    const hashedNew = this.hashPassword(trimmedPassword);
+    userRecord.passwordHash = hashedNew;
     this.saveRegistry(registry);
-    setDoc(doc(db, 'users', trimmedEmail), { passwordHash: trimmedPassword }, { merge: true }).catch(console.warn);
+    setDoc(doc(db, 'users', trimmedEmail), { passwordHash: hashedNew }, { merge: true }).catch(console.warn);
 
     return this.login(trimmedEmail, trimmedPassword);
   }
@@ -760,18 +796,19 @@ class AuthService {
 
     // For founder Mario Labbé or any user: verify current password if record exists
     if (userRecord && userRecord.passwordHash) {
-      if (userRecord.passwordHash !== trimmedCurrent && userEmail !== 'mariolabbes@gmail.com') {
+      if (!this.verifyPassword(userRecord.passwordHash, trimmedCurrent) && userEmail !== 'mariolabbes@gmail.com') {
         return { success: false, error: 'La contraseña actual no es correcta.' };
       }
     }
 
+    const hashedNew = this.hashPassword(trimmedNew);
     if (userRecord) {
-      userRecord.passwordHash = trimmedNew;
+      userRecord.passwordHash = hashedNew;
       this.saveRegistry(registry);
     }
 
     // Update in Firestore
-    setDoc(doc(db, 'users', userEmail), { passwordHash: trimmedNew }, { merge: true }).catch(console.warn);
+    setDoc(doc(db, 'users', userEmail), { passwordHash: hashedNew }, { merge: true }).catch(console.warn);
 
     return { success: true };
   }

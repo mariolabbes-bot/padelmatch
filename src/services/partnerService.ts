@@ -192,9 +192,10 @@ class PartnerService {
     // Push to Cloud Firestore
     setDoc(doc(db, 'partner_connections', newConn.id), cleanForFirestore(newConn)).catch(console.warn);
 
-    // Trigger in-app notification
+    // Trigger in-app notification for the target recipient
     notificationService.addNotification({
       type: 'friend_invite',
+      recipientId: target.id,
       title: 'Nueva Solicitud de Partner',
       body: `${requester.name} (${requester.category} Cat) quiere conectar contigo como Partner.`
     });
@@ -215,8 +216,9 @@ class PartnerService {
     if (accept) {
       notificationService.addNotification({
         type: 'friend_invite',
+        recipientId: conn.requesterId,
         title: '¡Partner Conectado!',
-        body: `Ahora estás conectado con ${conn.requesterName}. Pueden ver sus partidos, estadísticas y comentarios.`
+        body: `Ahora estás conectado con ${conn.targetName || conn.requesterName}. Pueden ver sus partidos, estadísticas y comentarios.`
       });
     }
   }

@@ -177,9 +177,10 @@ class ScheduleService {
     setDoc(doc(db, 'scheduled_matches', newMatch.id), cleanForFirestore(newMatch)).catch(console.warn);
 
     // Notify invited partners in-app
-    invitedPartners.forEach(() => {
+    invitedPartners.forEach((partner) => {
       notificationService.addNotification({
         type: 'open_match',
+        recipientId: partner.id,
         title: `🎾 ${creator.name} te invitó a un partido`,
         body: `Fecha: ${data.matchDate} a las ${data.matchTime} en ${data.clubName}. ¡Toca para confirmar o declinar tu lugar!`,
         actionUrl: `#scheduled-match=${newMatch.id}`,
@@ -230,6 +231,7 @@ class ScheduleService {
     // Send in-app notification
     notificationService.addNotification({
       type: 'open_match',
+      recipientId: partner.id,
       title: `🎾 ${inviter.name} te invitó a un partido`,
       body: `Fecha: ${match.matchDate} a las ${match.matchTime} en ${match.clubName}. ¡Toca para confirmar o declinar tu lugar!`,
       actionUrl: `#scheduled-match=${match.id}`,

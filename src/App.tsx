@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import type { 
   MatchRules, 
   MatchScoreState, 
@@ -24,20 +24,22 @@ import { notificationService } from './services/notificationService';
 import { scheduleService } from './services/scheduleService';
 import type { ScheduledMatch } from './types/padel';
 
-// Flow Views
+// Core Flow Views (Eagerly Loaded for Instant In-Court Start)
 import { AuthScreen } from './components/AuthScreen';
 import { HostDashboardView } from './components/HostDashboardView';
 import { MatchLobbyQrView } from './components/MatchLobbyQrView';
 import { CourtEnrollmentView } from './components/CourtEnrollmentView';
 import { Scoreboard } from './components/Scoreboard';
 import { MatchParticipantJoinView } from './components/MatchParticipantJoinView';
-import { CommunityDashboard } from './components/CommunityDashboard';
-import { CourtTvDisplay } from './components/CourtTvDisplay';
-import { GroupsView } from './components/GroupsView';
-import { UserProfileView } from './components/UserProfileView';
-import { AdminDashboardView } from './components/AdminDashboardView';
 import { BottomNavBar } from './components/BottomNavBar';
 import { MobileDrawerMenu } from './components/MobileDrawerMenu';
+
+// Lazy-Loaded Heavy Views (Code-Splitting for Fast 4G Court Loading)
+const CommunityDashboard = lazy(() => import('./components/CommunityDashboard').then(m => ({ default: m.CommunityDashboard })));
+const CourtTvDisplay = lazy(() => import('./components/CourtTvDisplay').then(m => ({ default: m.CourtTvDisplay })));
+const GroupsView = lazy(() => import('./components/GroupsView').then(m => ({ default: m.GroupsView })));
+const UserProfileView = lazy(() => import('./components/UserProfileView').then(m => ({ default: m.UserProfileView })));
+const AdminDashboardView = lazy(() => import('./components/AdminDashboardView').then(m => ({ default: m.AdminDashboardView })));
 
 // Modals
 import { BluetoothCalibrationModal } from './components/BluetoothCalibrationModal';
@@ -54,8 +56,13 @@ import { PublicMatchInviteModal } from './components/PublicMatchInviteModal';
 
 function parseMatchIdFromHash(): string | null {
   if (typeof window === 'undefined') return null;
-  const match = window.location.hash.match(/match=([^&]+)/);
+  const match = window.location.hash.match(/(?:match|tv)=([^&]+)/);
   return match ? decodeURIComponent(match[1]) : null;
+}
+
+function isTvHashMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.hash.includes('tv=');
 }
 
 export function App() {
@@ -119,6 +126,9 @@ export function App() {
   // 3. Active View Navigation
   const [currentView, setCurrentView] = useState<AppViewMode>(() => {
     const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    if (hash.includes('tv=')) {
+      return 'court_tv';
+    }
     if (hash.includes('match=')) {
       const hId = parseMatchIdFromHash();
       const saved = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('padel_created_match_id') : null;
@@ -186,6 +196,11 @@ export function App() {
       const newHashId = parseMatchIdFromHash();
       setHashMatchId(newHashId);
       if (newHashId) {
+        if (isTvHashMode()) {
+          setCurrentView('court_tv');
+          setIsLoadingRoom(true);
+          return;
+        }
         const saved = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('padel_created_match_id') : null;
         if (newHashId !== saved) {
           setCurrentView('participant_join');
@@ -264,7 +279,7 @@ export function App() {
 
   useEffect(() => {
     let timer: any = null;
-    if (currentView === 'scoreboard' && !state.isPaused && !state.isMatchOver) {
+    if ((currentView === 'scoreboard' || currentView === 'court_tv') && !state.isPaused && !state.isMatchOver) {
       timer = setInterval(() => {
         setMatchElapsedSeconds(s => s + 1);
       }, 1000);
@@ -284,7 +299,7 @@ export function App() {
 
       if (!room) return;
 
-      // For participants (invited devices), automatically follow host updates
+      // For participants (invited devices or Smart TVs), automatically follow host updates
       if (!isHost) {
         if (room.rules) {
           setRules(room.rules);
@@ -296,10 +311,10 @@ export function App() {
           setState(room.scoreState);
         }
 
-        // Automatic transitions
+        // Automatic transitions (preserve court_tv if watching on a Smart TV)
         if (room.status === 'scoreboard') {
-          setCurrentView(prev => prev !== 'scoreboard' ? 'scoreboard' : prev);
-        } else if (room.status === 'lobby' && currentView !== 'scoreboard') {
+          setCurrentView(prev => (prev !== 'scoreboard' && prev !== 'court_tv') ? (isTvHashMode() ? 'court_tv' : 'scoreboard') : prev);
+        } else if (room.status === 'lobby' && currentView !== 'scoreboard' && currentView !== 'court_tv') {
           setCurrentView(prev => prev !== 'participant_join' ? 'participant_join' : prev);
         }
       }
@@ -822,34 +837,43 @@ export function App() {
 
       {/* FLOW 2.1: Groups Module (Convocatorias & Múltiplos de 4) */}
       {currentView === 'groups' && currentUser && (
-        <GroupsView
-          currentUser={currentUser}
-          onStartMatchWithPlayers={(confirmedPlayers) => {
-            if (confirmedPlayers.length >= 4) {
-              setTeams({
-                team1: {
-                  id: 'team1',
-                  name: `${confirmedPlayers[0].name.split(' ')[0]} & ${confirmedPlayers[1].name.split(' ')[0]}`,
-                  color: 'var(--team1-primary)',
-                  player1: { id: 'p1', name: confirmedPlayers[0].name, position: 'drive' },
-                  player2: { id: 'p2', name: confirmedPlayers[1].name, position: 'reves' }
-                },
-                team2: {
-                  id: 'team2',
-                  name: `${confirmedPlayers[2].name.split(' ')[0]} & ${confirmedPlayers[3].name.split(' ')[0]}`,
-                  color: 'var(--team2-primary)',
-                  player1: { id: 'p3', name: confirmedPlayers[2].name, position: 'drive' },
-                  player2: { id: 'p4', name: confirmedPlayers[3].name, position: 'reves' }
+        <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+          <GroupsView
+            currentUser={currentUser}
+            onStartMatchWithPlayers={(confirmedPlayers) => {
+              const newInit = createInitialMatchState(rules);
+              if (confirmedPlayers.length >= 4) {
+                const [cp1, cp2, cp3, cp4] = confirmedPlayers;
+                const newTeams: { team1: Team; team2: Team } = {
+                  team1: {
+                    id: 'team1',
+                    name: `${cp1.name.split(' ')[0]} & ${cp2.name.split(' ')[0]}`,
+                    color: 'var(--team1-primary)',
+                    player1: { id: cp1.id || 'p1', name: cp1.name, position: 'drive', elo: cp1.elo, category: cp1.category, avatar: cp1.avatar },
+                    player2: { id: cp2.id || 'p2', name: cp2.name, position: 'reves', elo: cp2.elo, category: cp2.category, avatar: cp2.avatar }
+                  },
+                  team2: {
+                    id: 'team2',
+                    name: `${cp3.name.split(' ')[0]} & ${cp4.name.split(' ')[0]}`,
+                    color: 'var(--team2-primary)',
+                    player1: { id: cp3.id || 'p3', name: cp3.name, position: 'drive', elo: cp3.elo, category: cp3.category, avatar: cp3.avatar },
+                    player2: { id: cp4.id || 'p4', name: cp4.name, position: 'reves', elo: cp4.elo, category: cp4.category, avatar: cp4.avatar }
+                  }
+                };
+                setTeams(newTeams);
+                if (activeMatchId) {
+                  matchSyncService.updateMatchStatus(activeMatchId, 'scoreboard', newTeams);
+                  matchSyncService.updateMatchScore(activeMatchId, newInit);
                 }
-              });
-            }
-            const newInit = createInitialMatchState(rules);
-            setState(newInit);
-            setHistory([]);
-            setCurrentView('scoreboard');
-          }}
-          onBackToDashboard={() => setCurrentView('host_dashboard')}
-        />
+              }
+              setState(newInit);
+              setHistory([]);
+              setMatchElapsedSeconds(0);
+              setCurrentView('scoreboard');
+            }}
+            onBackToDashboard={() => setCurrentView('host_dashboard')}
+          />
+        </Suspense>
       )}
 
       {/* FLOW 3: Real-Time Court QR Lobby (4 Player Slots) */}
@@ -983,39 +1007,48 @@ export function App() {
 
       {/* VIEW: Community Leaderboard & ELO Rankings */}
       {currentView === 'community' && (
-        <CommunityDashboard
-          currentUser={currentUser}
-          onBackToScoreboard={() => setCurrentView(currentUser ? 'host_dashboard' : 'scoreboard')}
-        />
+        <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+          <CommunityDashboard
+            currentUser={currentUser}
+            onBackToScoreboard={() => setCurrentView(currentUser ? 'host_dashboard' : 'scoreboard')}
+          />
+        </Suspense>
       )}
 
       {/* VIEW: User Profile & Athlete Technical Sheet */}
       {currentView === 'user_profile' && currentUser && (
-        <UserProfileView
-          currentUser={currentUser}
-          onBack={() => setCurrentView('host_dashboard')}
-          onNavigateToView={(view) => setCurrentView(view)}
-          onLogout={handleLogout}
-        />
+        <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+          <UserProfileView
+            currentUser={currentUser}
+            onBack={() => setCurrentView('host_dashboard')}
+            onNavigateToView={(view) => setCurrentView(view)}
+            onLogout={handleLogout}
+          />
+        </Suspense>
       )}
 
       {/* VIEW: Admin Central Control Panel (Authorised Founder Only) */}
       {currentView === 'admin' && (
-        <AdminDashboardView
-          currentUser={currentUser}
-          onBack={() => setCurrentView('host_dashboard')}
-          onNavigateToView={(view) => setCurrentView(view)}
-        />
+        <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+          <AdminDashboardView
+            currentUser={currentUser}
+            onBack={() => setCurrentView('host_dashboard')}
+            onNavigateToView={(view) => setCurrentView(view)}
+          />
+        </Suspense>
       )}
 
       {/* VIEW: Giant Court TV Display (B2B Club Mode) */}
       {currentView === 'court_tv' && (
-        <CourtTvDisplay
-          state={state}
-          teams={teams}
-          rules={rules}
-          onExitTvMode={() => setCurrentView('scoreboard')}
-        />
+        <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+          <CourtTvDisplay
+            state={state}
+            teams={teams}
+            rules={rules}
+            elapsedSeconds={matchElapsedSeconds}
+            onExitTvMode={() => setCurrentView('scoreboard')}
+          />
+        </Suspense>
       )}
 
       {/* Hardware Bluetooth Shutter & Ring Remote Calibration Modal */}

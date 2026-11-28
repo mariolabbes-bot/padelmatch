@@ -85,14 +85,23 @@ export const SubscriptionPlansModal: React.FC<Props> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [successPlanName, setSuccessPlanName] = useState('');
+  const [activationCode, setActivationCode] = useState('');
+  const [codeError, setCodeError] = useState('');
 
   if (!isOpen) return null;
 
   const selectedPlan = PLANS.find(p => p.id === selectedPlanId) || PLANS[0];
   const remainingFree = authService.getHostedMatchesRemaining(currentUser);
 
+  const handleRequestWhatsAppActivation = () => {
+    if (!currentUser) return;
+    const msg = `Hola Mario! 🎾 Quiero activar el *${selectedPlan.title}* ($${selectedPlan.priceClp.toLocaleString('es-CL')} CLP) en PadelMatch.\n\n👤 Jugador: ${currentUser.name}\n📧 Correo: ${currentUser.email}\n🏆 Categoría: ${currentUser.category}`;
+    window.open(`https://wa.me/56912345678?text=${encodeURIComponent(msg)}`, '_blank');
+  };
+
   const handleActivate = () => {
     if (!currentUser) return;
+    setCodeError('');
     setIsProcessing(true);
 
     setTimeout(() => {
@@ -286,8 +295,49 @@ export const SubscriptionPlansModal: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Action Checkout Button */}
-            <div style={{ marginTop: '16px' }}>
+            {/* Action Checkout Button & Direct WhatsApp Support */}
+            <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  placeholder="Código promocional o de activación (opcional)"
+                  value={activationCode}
+                  onChange={e => { setActivationCode(e.target.value.toUpperCase()); setCodeError(''); }}
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: 'var(--bg-input, #ffffff)',
+                    border: '1.5px solid var(--border-medium)',
+                    color: '#0f172a',
+                    fontWeight: 600,
+                    fontSize: '0.82rem',
+                    outline: 'none'
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleRequestWhatsAppActivation}
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    background: 'rgba(37, 211, 102, 0.15)',
+                    border: '1px solid rgba(37, 211, 102, 0.4)',
+                    color: '#25D366',
+                    fontWeight: 800,
+                    fontSize: '0.78rem',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  💬 Solicitar por WhatsApp
+                </button>
+              </div>
+              {codeError && (
+                <div style={{ color: 'var(--danger-primary)', fontSize: '0.78rem', fontWeight: 700 }}>
+                  {codeError}
+                </div>
+              )}
               <button 
                 onClick={handleActivate}
                 disabled={isProcessing}
@@ -310,8 +360,8 @@ export const SubscriptionPlansModal: React.FC<Props> = ({
                   </>
                 )}
               </button>
-              <div style={{ textAlign: 'center', marginTop: '10px', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-                🔒 Activación instantánea • Transbank WebPay & MercadoPago Seguro
+              <div style={{ textAlign: 'center', marginTop: '2px', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+                🔒 Activación instantánea • Transbank WebPay, MercadoPago & Transferencia Directa
               </div>
             </div>
           </>
