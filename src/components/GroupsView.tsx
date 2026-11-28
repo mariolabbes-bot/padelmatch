@@ -34,7 +34,7 @@ import { isImageAvatar } from '../utils/imageOptimizer';
 
 interface Props {
   currentUser: UserSession;
-  onStartMatchWithPlayers: (players: { name: string; category?: string }[]) => void;
+  onStartMatchWithPlayers: (players: { id?: string; name: string; category?: PlayerCategory; elo?: number; avatar?: string }[]) => void;
   onBackToDashboard: () => void;
 }
 
@@ -849,7 +849,13 @@ export const GroupsView: React.FC<Props> = ({
                               onClick={() => {
                                 const confirmedMembers = callout.acceptedPlayerIds.map(id => {
                                   const m = selectedGroup.members.find(x => x.playerId === id);
-                                  return { name: m ? m.name : 'Jugador', category: m ? m.category : '4ta' };
+                                  return {
+                                    id: m ? m.playerId : id,
+                                    name: m ? m.name : 'Jugador',
+                                    category: m ? m.category : ('4ta' as PlayerCategory),
+                                    elo: m ? m.elo : 1200,
+                                    avatar: m?.avatar
+                                  };
                                 });
                                 onStartMatchWithPlayers(confirmedMembers.slice(0, 4));
                               }}
