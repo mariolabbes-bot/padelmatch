@@ -8,6 +8,15 @@ import {
 import { db } from './firebase';
 import type { MatchRules, MatchScoreState, Team, CommunityPlayer } from '../types/padel';
 
+export type RemoteWatchAction = 'team1' | 'team2' | 'undo' | 'repeat';
+
+export interface RemoteWatchCommand {
+  id: string;
+  action: RemoteWatchAction;
+  timestamp: number;
+  source: 'watch';
+}
+
 export interface SyncedMatchRoom {
   id: string;
   hostId: string;
@@ -23,6 +32,7 @@ export interface SyncedMatchRoom {
   };
   teams: { team1: Team; team2: Team };
   scoreState: MatchScoreState;
+  remoteCommand?: RemoteWatchCommand;
   createdAt: number;
   updatedAt: number;
 }
@@ -142,6 +152,32 @@ class MatchSyncService {
       });
     } catch (error) {
       // ignore offline/silent error
+    }
+  }
+
+  /**
+   * Sends a remote scoring/undo command from a smartwatch web view to the host device
+   */
+  public async sendRemoteCommand(
+    matchId: string,
+    action: RemoteWatchAction
+  ): Promise<boolean> {
+    try {
+      const matchRef = doc(db, 'matches', matchId);
+      const command: RemoteWatchCommand = {
+        id: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        action,
+        timestamp: Date.now(),
+        source: 'watch'
+      };
+      await updateDoc(matchRef, {
+        remoteCommand: command,
+        updatedAt: Date.now()
+      });
+      return true;
+    } catch (error) {
+      console.warn('MatchSyncService: Failed to send remote watch command', error);
+      return false;
     }
   }
 

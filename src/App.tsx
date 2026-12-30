@@ -41,6 +41,7 @@ const HostDashboardView = lazy(() => import('./components/HostDashboardView').th
 const CourtEnrollmentView = lazy(() => import('./components/CourtEnrollmentView').then(m => ({ default: m.CourtEnrollmentView })));
 const CommunityDashboard = lazy(() => import('./components/CommunityDashboard').then(m => ({ default: m.CommunityDashboard })));
 const CourtTvDisplay = lazy(() => import('./components/CourtTvDisplay').then(m => ({ default: m.CourtTvDisplay })));
+const WatchRemoteView = lazy(() => import('./components/WatchRemoteView').then(m => ({ default: m.WatchRemoteView })));
 const GroupsView = lazy(() => import('./components/GroupsView').then(m => ({ default: m.GroupsView })));
 const UserProfileView = lazy(() => import('./components/UserProfileView').then(m => ({ default: m.UserProfileView })));
 const AdminDashboardView = lazy(() => import('./components/AdminDashboardView').then(m => ({ default: m.AdminDashboardView })));
@@ -52,13 +53,19 @@ const PublicMatchInviteModal = lazy(() => import('./components/PublicMatchInvite
 
 function parseMatchIdFromHash(): string | null {
   if (typeof window === 'undefined') return null;
-  const match = window.location.hash.match(/(?:match|tv)=([^&]+)/);
+  const match = window.location.hash.match(/(?:match|tv|watch)=([^&]+)/);
   return match ? decodeURIComponent(match[1]) : null;
 }
 
 function isTvHashMode(): boolean {
   if (typeof window === 'undefined') return false;
   return window.location.hash.includes('tv=');
+}
+
+function isWatchHashMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash || '';
+  return hash === '#watch' || hash.startsWith('#watch?') || hash.includes('watch=');
 }
 
 function generateMatchId(): string {
@@ -132,6 +139,9 @@ export function App() {
   // 3. Active View Navigation (Zero auth gate in MVP)
   const [currentView, setCurrentView] = useState<AppViewMode>(() => {
     const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    if (isWatchHashMode()) {
+      return 'watch_remote';
+    }
     if (hash.includes('tv=')) {
       return 'court_tv';
     }
@@ -204,6 +214,11 @@ export function App() {
     const handleHashChange = () => {
       const newHashId = parseMatchIdFromHash();
       setHashMatchId(newHashId);
+      if (isWatchHashMode()) {
+        setCurrentView('watch_remote');
+        setIsLoadingRoom(false);
+        return;
+      }
       if (newHashId) {
         if (isTvHashMode()) {
           setCurrentView('court_tv');
@@ -287,6 +302,17 @@ export function App() {
   const [isSmartwatchActive, setIsSmartwatchActive] = useState(false);
   const [matchElapsedSeconds, setMatchElapsedSeconds] = useState(0);
   const lastScoreTimeRef = useRef<number>(0);
+  const lastProcessedRemoteCommandIdRef = useRef<string | null>(null);
+  const hostMountedAtRef = useRef<number>(Date.now());
+  const remoteHandlersRef = useRef<{
+    score: (team: 'team1' | 'team2') => void;
+    undo: () => void;
+    repeat: () => void;
+  }>({
+    score: () => {},
+    undo: () => {},
+    repeat: () => {}
+  });
 
   const ensureAudioAndKeepAlive = useCallback(() => {
     ttsService.unlockAudioContext();
@@ -315,13 +341,34 @@ export function App() {
 
   // Real-time synchronization of match room (single matches/{matchId} doc)
   useEffect(() => {
-    if (!activeMatchId) return;
+    if (!activeMatchId || currentView === 'watch_remote') return;
 
     const unsubscribe = matchSyncService.subscribeMatchRoom(activeMatchId, (room) => {
       setSyncedRoom(room);
       setIsLoadingRoom(false);
 
       if (!room) return;
+
+      // Host receives remote commands from Watch Web Remote (#watch=CODE)
+      if (isHost && room.remoteCommand) {
+        const cmd = room.remoteCommand;
+        if (
+          cmd.id &&
+          cmd.id !== lastProcessedRemoteCommandIdRef.current &&
+          cmd.timestamp >= hostMountedAtRef.current - 5000
+        ) {
+          lastProcessedRemoteCommandIdRef.current = cmd.id;
+          if (cmd.action === 'team1') {
+            remoteHandlersRef.current.score('team1');
+          } else if (cmd.action === 'team2') {
+            remoteHandlersRef.current.score('team2');
+          } else if (cmd.action === 'undo') {
+            remoteHandlersRef.current.undo();
+          } else if (cmd.action === 'repeat') {
+            remoteHandlersRef.current.repeat();
+          }
+        }
+      }
 
       // For participants (invited devices or Smart TVs), automatically follow host updates
       if (!isHost) {
@@ -335,9 +382,9 @@ export function App() {
           setState(room.scoreState);
         }
 
-        // Automatic transitions (preserve court_tv if watching on a Smart TV)
+        // Automatic transitions (preserve court_tv and watch_remote)
         if (room.status === 'scoreboard') {
-          setCurrentView(prev => (prev !== 'scoreboard' && prev !== 'court_tv') ? (isTvHashMode() ? 'court_tv' : 'scoreboard') : prev);
+          setCurrentView(prev => (prev !== 'scoreboard' && prev !== 'court_tv' && prev !== 'watch_remote') ? (isTvHashMode() ? 'court_tv' : 'scoreboard') : prev);
         } else if (room.status === 'lobby' && currentView !== 'scoreboard' && currentView !== 'court_tv') {
           setCurrentView(prev => prev !== 'participant_join' ? 'participant_join' : prev);
         }
@@ -650,6 +697,15 @@ export function App() {
       `Marcador actual: ${teams.team1.name} ${state.currentGame.team1}, ${teams.team2.name} ${state.currentGame.team2}. Games: ${curSet.team1} a ${curSet.team2}.`;
     ttsService.speak(scoreText, ttsSettings);
   }, [ensureAudioAndKeepAlive, state, teams, ttsSettings]);
+
+  // Keep latest scoring/undo/repeat handlers synced for remote Watch Web commands
+  useEffect(() => {
+    remoteHandlersRef.current = {
+      score: handleScore,
+      undo: handleUndo,
+      repeat: handleRepeatAnnouncement
+    };
+  }, [handleScore, handleUndo, handleRepeatAnnouncement]);
 
   // Connect Smartwatch Commands (only when ENABLE_SMARTWATCH is true)
   useEffect(() => {
@@ -1187,6 +1243,13 @@ export function App() {
         </Suspense>
       )}
 
+      {/* VIEW: Ultra-Light Circular Smartwatch Web Remote (#watch / #watch=CODE) */}
+      {currentView === 'watch_remote' && (
+        <Suspense fallback={<div style={{ minHeight: '100vh', background: '#000000' }} />}>
+          <WatchRemoteView initialMatchId={hashMatchId} />
+        </Suspense>
+      )}
+
       {/* Hardware Bluetooth Shutter & Ring Remote Calibration Modal (only when enabled) */}
       {FEATURE_FLAGS.ENABLE_BLUETOOTH_CALIBRATION && isBluetoothModalOpen && (
         <Suspense fallback={null}>
@@ -1270,14 +1333,14 @@ export function App() {
         </Suspense>
       )}
 
-      {/* Automatic Guided PWA Installation Prompt (hidden during live Scoreboard & Court TV) */}
-      {currentView !== 'scoreboard' && currentView !== 'court_tv' && (
+      {/* Automatic Guided PWA Installation Prompt (hidden during live Scoreboard, Court TV & Watch Remote) */}
+      {currentView !== 'scoreboard' && currentView !== 'court_tv' && currentView !== 'watch_remote' && (
         <InstallPwaPrompt />
       )}
 
       {/* Persistent Floating Live Match Widget */}
       {hasMatchProgress &&
-       currentView !== 'scoreboard' && currentView !== 'court_tv' && currentView !== 'auth' && (
+       currentView !== 'scoreboard' && currentView !== 'court_tv' && currentView !== 'watch_remote' && currentView !== 'auth' && (
         <FloatingActiveMatchWidget
           state={state}
           teams={teams}

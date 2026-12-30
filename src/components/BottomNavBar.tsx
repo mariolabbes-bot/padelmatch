@@ -22,8 +22,14 @@ export const BottomNavBar: React.FC<Props> = ({
   onOpenMenu,
   onQuickStartMatch
 }) => {
-  // Hide on auth screen, court tv mode, live scoreboard or admin to keep focus
-  if (currentView === 'auth' || currentView === 'court_tv' || currentView === 'scoreboard' || currentView === 'admin') {
+  // Hide on auth screen, court tv mode, watch remote, live scoreboard or admin to keep focus
+  if (
+    currentView === 'auth' ||
+    currentView === 'court_tv' ||
+    currentView === 'watch_remote' ||
+    currentView === 'scoreboard' ||
+    currentView === 'admin'
+  ) {
     return null;
   }
 

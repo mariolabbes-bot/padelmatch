@@ -183,6 +183,7 @@ export type AppViewMode =
   | 'scoreboard' 
   | 'community' 
   | 'court_tv' 
+  | 'watch_remote'
   | 'participant_join'
   | 'user_profile'
   | 'admin';

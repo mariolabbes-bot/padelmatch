@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { QrCode, Copy, Check, Users, X, Tv, Share2 } from 'lucide-react';
+import { QrCode, Copy, Check, Users, X, Tv, Share2, Watch } from 'lucide-react';
 import { CANONICAL_APP_URL, FEATURE_FLAGS } from '../config/featureFlags';
 
 interface Props {
@@ -22,8 +22,8 @@ export const QrShareModal: React.FC<Props> = ({
   team2Name,
   onOpenTvMode
 }) => {
-  const [activeTab, setActiveTab] = useState<'match' | 'tv'>('match');
-  const [copiedKey, setCopiedKey] = useState<'match' | 'tv' | null>(null);
+  const [activeTab, setActiveTab] = useState<'match' | 'tv' | 'watch'>('match');
+  const [copiedKey, setCopiedKey] = useState<'match' | 'tv' | 'watch' | null>(null);
 
   if (!isOpen) return null;
 
@@ -44,10 +44,12 @@ export const QrShareModal: React.FC<Props> = ({
   const origin = resolveShareOrigin();
   const joinUrl = `${origin}/#match=${encodeURIComponent(matchId)}`;
   const tvUrl = `${origin}/#tv=${encodeURIComponent(matchId)}`;
-  const activeUrl = activeTab === 'match' ? joinUrl : tvUrl;
+  const watchUrl = `${origin}/#watch=${encodeURIComponent(matchId)}`;
+  const shortCode = matchId.replace(/^PADEL-/i, '');
+  const activeUrl = activeTab === 'match' ? joinUrl : activeTab === 'tv' ? tvUrl : watchUrl;
 
-  const handleCopy = (target: 'match' | 'tv') => {
-    const urlToCopy = target === 'match' ? joinUrl : tvUrl;
+  const handleCopy = (target: 'match' | 'tv' | 'watch') => {
+    const urlToCopy = target === 'match' ? joinUrl : target === 'tv' ? tvUrl : watchUrl;
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(urlToCopy).catch(() => {});
     }
@@ -62,10 +64,14 @@ export const QrShareModal: React.FC<Props> = ({
           `📍 ${courtName}\n` +
           `⚔️ ${team1Name} vs ${team2Name}\n\n` +
           `Escanea el QR o entra directo aquí:\n${joinUrl}`
-        : `📺 *PADEL MATCH • PANTALLA COURT TV*\n\n` +
-          `📍 ${courtName}\n` +
-          `⚔️ ${team1Name} vs ${team2Name}\n\n` +
-          `Abre el marcador gigante en la TV del club:\n${tvUrl}`;
+        : activeTab === 'tv'
+          ? `📺 *PADEL MATCH • PANTALLA COURT TV*\n\n` +
+            `📍 ${courtName}\n` +
+            `⚔️ ${team1Name} vs ${team2Name}\n\n` +
+            `Abre el marcador gigante en la TV del club:\n${tvUrl}`
+          : `⌚ *PADEL MATCH • CONTROL EN RELOJ*\n\n` +
+            `Código corto: *${shortCode}*\n` +
+            `Abre en el navegador del reloj:\n${watchUrl}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
   };
 
@@ -78,8 +84,10 @@ export const QrShareModal: React.FC<Props> = ({
             <div style={iconBadgeStyle}>
               {activeTab === 'match' ? (
                 <QrCode size={22} color="var(--team1-primary)" />
-              ) : (
+              ) : activeTab === 'tv' ? (
                 <Tv size={22} color="var(--team2-primary)" />
+              ) : (
+                <Watch size={22} color="var(--gold-primary)" />
               )}
             </div>
             <div>
@@ -87,7 +95,7 @@ export const QrShareModal: React.FC<Props> = ({
                 Compartir Sala por QR
               </h2>
               <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0 }}>
-                Jugadores (#match=) y Pantalla Club (#tv=)
+                Jugadores (#match=), TV (#tv=) y Reloj (#watch=)
               </p>
             </div>
           </div>
@@ -110,8 +118,8 @@ export const QrShareModal: React.FC<Props> = ({
                   color: activeTab === 'match' ? '#070a10' : 'var(--text-muted)'
                 }}
               >
-                <Users size={15} />
-                <span>QR Jugadores (#match=)</span>
+                <Users size={14} />
+                <span>Jugadores</span>
               </button>
               <button
                 type="button"
@@ -122,8 +130,20 @@ export const QrShareModal: React.FC<Props> = ({
                   color: activeTab === 'tv' ? '#070a10' : 'var(--text-muted)'
                 }}
               >
-                <Tv size={15} />
-                <span>Court TV (#tv=)</span>
+                <Tv size={14} />
+                <span>Court TV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('watch')}
+                style={{
+                  ...segmentedBtnStyle,
+                  background: activeTab === 'watch' ? 'var(--gold-primary)' : 'transparent',
+                  color: activeTab === 'watch' ? '#070a10' : 'var(--text-muted)'
+                }}
+              >
+                <Watch size={14} />
+                <span>Reloj</span>
               </button>
             </div>
           )}
@@ -149,15 +169,36 @@ export const QrShareModal: React.FC<Props> = ({
                 {team1Name} <span style={{ color: 'var(--gold-primary)' }}>vs</span> {team2Name}
               </div>
               <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
-                Sala: {matchId} • {activeTab === 'match' ? 'Modo Jugadores' : 'Modo TV Club 16:9'}
+                Sala: {matchId} • {activeTab === 'match' ? 'Modo Jugadores' : activeTab === 'tv' ? 'Modo TV Club 16:9' : 'Control Reloj 360px'}
               </div>
+              {activeTab === 'watch' && (
+                <div style={{
+                  marginTop: '10px',
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--border-medium)',
+                  display: 'inline-block'
+                }}>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
+                    CÓDIGO CORTO PARA TU RELOJ ({origin}/#watch)
+                  </div>
+                  <div style={{ fontSize: '1.5rem', fontWeight: 900, letterSpacing: '0.14em', color: 'var(--team1-primary)', fontFamily: 'var(--font-mono)' }}>
+                    {shortCode}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           {/* Primary Copy Row */}
           <div style={{ marginBottom: '12px' }}>
             <label style={inputLabelStyle}>
-              {activeTab === 'match' ? 'Enlace Jugadores (#match=)' : 'Enlace Pantalla Club (#tv=)'}
+              {activeTab === 'match'
+                ? 'Enlace Jugadores (#match=)'
+                : activeTab === 'tv'
+                  ? 'Enlace Pantalla Club (#tv=)'
+                  : 'Enlace Directo Reloj (#watch=)'}
             </label>
             <div style={copyRowStyle}>
               <input
