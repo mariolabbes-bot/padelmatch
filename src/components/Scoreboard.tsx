@@ -4,6 +4,7 @@ import type { UserSession } from '../services/authService';
 import { themeService, type AppTheme } from '../services/themeService';
 import { MobileDrawerMenu } from './MobileDrawerMenu';
 import { isImageAvatar } from '../utils/imageOptimizer';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 import { 
   RotateCcw, 
   Volume2, 
@@ -24,7 +25,8 @@ import {
   Minimize2,
   Smartphone,
   Home,
-  Flag
+  Flag,
+  QrCode
 } from 'lucide-react';
 
 interface Props {
@@ -172,11 +174,11 @@ export const Scoreboard: React.FC<Props> = ({
             fontWeight: 800, 
             padding: '2px 6px', 
             borderRadius: '4px', 
-            background: 'rgba(255, 255, 255, 0.08)',
-            color: 'var(--text-dim)',
+            background: 'rgba(0, 230, 118, 0.14)',
+            color: 'var(--team1-primary)',
             letterSpacing: '0.04em'
           }}>
-            PRO
+            {FEATURE_FLAGS.ENABLE_SUBSCRIPTIONS ? 'PRO' : 'LIVE'}
           </span>
         </div>
 
@@ -206,7 +208,7 @@ export const Scoreboard: React.FC<Props> = ({
 
         {/* Right Tools: Fullscreen, Dashboard, Finish, Watch, Audio, Theme, Menu */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          {/* Go to Dashboard (Leaves match in-progress with floating widget) */}
+          {/* Go to Home / Dashboard (Leaves match in-progress with floating widget) */}
           <button
             onClick={() => onNavigateToView('host_dashboard')}
             style={{
@@ -218,11 +220,15 @@ export const Scoreboard: React.FC<Props> = ({
               width: 'auto',
               gap: '4px'
             }}
-            title="Ir al Dashboard (El partido continúa activo)"
-            aria-label="Ir al Dashboard"
+            title="Ir al Inicio (El partido continúa activo)"
+            aria-label="Ir al Inicio"
           >
             <Home size={15} color="var(--team1-primary)" />
-            {!isLandscape && <span style={{ fontSize: '0.68rem', fontWeight: 800 }}>DASHBOARD</span>}
+            {!isLandscape && (
+              <span style={{ fontSize: '0.68rem', fontWeight: 800 }}>
+                {FEATURE_FLAGS.ENABLE_SOCIAL ? 'DASHBOARD' : 'INICIO'}
+              </span>
+            )}
           </button>
 
           {/* Quick Finish Early Button */}
@@ -259,25 +265,42 @@ export const Scoreboard: React.FC<Props> = ({
             {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
 
-          {/* Smartwatch Indicator Button */}
+          {/* Quick QR Share (#match= & #tv=) Button */}
           <button
-            onClick={onToggleSmartwatch}
+            onClick={onOpenQrModal}
             style={{
-              ...smartwatchBtnStyle,
-              background: isSmartwatchActive ? 'rgba(0, 230, 118, 0.18)' : 'rgba(255, 255, 255, 0.05)',
-              borderColor: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--border-subtle)',
-              color: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--text-muted)'
+              ...iconBtnStyle,
+              background: 'rgba(0, 176, 255, 0.14)',
+              borderColor: 'rgba(0, 176, 255, 0.35)',
+              color: 'var(--team2-primary)'
             }}
-            title={isSmartwatchActive ? 'Apple Watch activo ("En Reproducción")' : 'Activar Apple Watch / Reloj'}
-            aria-label="Modo Apple Watch"
+            title="Compartir QR jugadores (#match=) o Court TV (#tv=)"
+            aria-label="Compartir código QR"
           >
-            <Watch size={15} />
-            {!isLandscape && (
-              <span style={{ fontSize: '0.68rem', fontWeight: 800 }}>
-                {isSmartwatchActive ? 'WATCH ON' : 'WATCH'}
-              </span>
-            )}
+            <QrCode size={16} />
           </button>
+
+          {/* Smartwatch Indicator Button (solo si flag activo) */}
+          {FEATURE_FLAGS.ENABLE_SMARTWATCH && (
+            <button
+              onClick={onToggleSmartwatch}
+              style={{
+                ...smartwatchBtnStyle,
+                background: isSmartwatchActive ? 'rgba(0, 230, 118, 0.18)' : 'rgba(255, 255, 255, 0.05)',
+                borderColor: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--border-subtle)',
+                color: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--text-muted)'
+              }}
+              title={isSmartwatchActive ? 'Apple Watch activo ("En Reproducción")' : 'Activar Apple Watch / Reloj'}
+              aria-label="Modo Apple Watch"
+            >
+              <Watch size={15} />
+              {!isLandscape && (
+                <span style={{ fontSize: '0.68rem', fontWeight: 800 }}>
+                  {isSmartwatchActive ? 'WATCH ON' : 'WATCH'}
+                </span>
+              )}
+            </button>
+          )}
 
           {/* Voice Repeat Button */}
           <button 
@@ -340,7 +363,9 @@ export const Scoreboard: React.FC<Props> = ({
                 PARTIDO EN PAUSA
               </div>
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                Puntos en espera • Pulsa reanudar en pantalla o Apple Watch
+                {FEATURE_FLAGS.ENABLE_SMARTWATCH
+                  ? 'Puntos en espera • Pulsa reanudar en pantalla o Apple Watch'
+                  : 'Puntos en espera • Toca Reanudar para continuar en cancha'}
               </div>
             </div>
           </div>
@@ -357,7 +382,7 @@ export const Scoreboard: React.FC<Props> = ({
               title="Ir al Dashboard mientras está pausado"
             >
               <Home size={13} color="var(--team1-primary)" />
-              <span>Dashboard</span>
+              <span>{FEATURE_FLAGS.ENABLE_SOCIAL ? 'Dashboard' : 'Inicio'}</span>
             </button>
             <button
               type="button"
@@ -417,7 +442,7 @@ export const Scoreboard: React.FC<Props> = ({
               title="Revisar Dashboard durante el descanso"
             >
               <Home size={13} color="var(--team1-primary)" />
-              <span>Dashboard</span>
+              <span>{FEATURE_FLAGS.ENABLE_SOCIAL ? 'Dashboard' : 'Inicio'}</span>
             </button>
             <button type="button" onClick={onSkipRest} style={skipRestBtnStyle} title="Comenzar el siguiente game inmediatamente">
               <Play size={13} />

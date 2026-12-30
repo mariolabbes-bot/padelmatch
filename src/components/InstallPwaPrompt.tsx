@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 import { 
   Download, 
   Share, 
@@ -100,7 +101,9 @@ export const InstallPwaPrompt: React.FC = () => {
           /* iOS Safari Specific Guide */
           <div>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '6px 0 12px', lineHeight: 1.35 }}>
-              Agrega la app a tu pantalla de inicio para habilitar <strong>notificaciones push</strong>, pantalla completa sin barras y arbitraje por voz en cancha:
+              {FEATURE_FLAGS.ENABLE_NOTIFICATIONS
+                ? <>Agrega la app a tu pantalla de inicio para habilitar <strong>notificaciones push</strong>, pantalla completa sin barras y arbitraje por voz en cancha:</>
+                : <>Agrega la app a tu pantalla de inicio para usar <strong>pantalla completa sin barras</strong> y arbitraje por voz Bluetooth en cancha:</>}
             </p>
 
             <div style={iosStepsBox}>
@@ -128,7 +131,9 @@ export const InstallPwaPrompt: React.FC = () => {
           /* Android / Chrome Native 1-Click Install */
           <div>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '6px 0 14px', lineHeight: 1.35 }}>
-              Instala la app en tu teléfono con 1 solo toque. Funciona sin conexión, pantalla completa y te avisa cuando <strong>falta 1 jugador</strong> en tu club.
+              {FEATURE_FLAGS.ENABLE_NOTIFICATIONS
+                ? <>Instala la app en tu teléfono con 1 solo toque. Funciona sin conexión, pantalla completa y te avisa cuando <strong>falta 1 jugador</strong> en tu club.</>
+                : <>Instala la app en tu teléfono con 1 solo toque. Funciona en pantalla completa con <strong>árbitro por voz Bluetooth</strong> y salas QR al instante.</>}
             </p>
 
             <div style={{ display: 'flex', gap: '8px' }}>

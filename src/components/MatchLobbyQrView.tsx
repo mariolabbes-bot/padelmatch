@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import type { MatchRules, CommunityPlayer } from '../types/padel';
-import { communityService } from '../services/communityService';
+import { QRCodeSVG } from 'qrcode.react';
+import type { MatchRules, CommunityPlayer, Team } from '../types/padel';
 import type { UserSession } from '../services/authService';
 import { matchSyncService } from '../services/matchSyncService';
+import { CANONICAL_APP_URL, FEATURE_FLAGS } from '../config/featureFlags';
 import { 
   QrCode, 
   Users, 
@@ -13,36 +14,54 @@ import {
   Copy, 
   Check, 
   ChevronRight, 
-  ArrowLeft
+  ArrowLeft,
+  Tv,
+  Share2,
+  Play
 } from 'lucide-react';
 
 interface Props {
   rules: MatchRules;
+  teams?: { team1: Team; team2: Team };
   hostUser: UserSession;
   matchId: string;
   onConfirmPlayers: (selectedPlayers: [CommunityPlayer, CommunityPlayer, CommunityPlayer, CommunityPlayer]) => void;
+  onStartDirectScoreboard?: (selectedPlayers: [CommunityPlayer, CommunityPlayer, CommunityPlayer, CommunityPlayer]) => void;
+  onOpenTvMode?: () => void;
   onBackToDashboard: () => void;
 }
 
 export const MatchLobbyQrView: React.FC<Props> = ({
   rules,
+  teams,
   hostUser,
   matchId,
   onConfirmPlayers,
+  onStartDirectScoreboard,
+  onOpenTvMode,
   onBackToDashboard
 }) => {
-  // 4 Player Slots
-  const [slot1] = useState<CommunityPlayer>(() => {
-    return communityService.findOrCreatePlayer(hostUser.name, hostUser.email);
-  });
+  // 4 Player Slots (zero communityService subscription needed in MVP)
+  const [slot1] = useState<CommunityPlayer>(() => ({
+    id: hostUser.id || 'host-player',
+    name: teams?.team1.player1.name && teams.team1.player1.name !== 'Jugador 1'
+      ? teams.team1.player1.name
+      : hostUser.name || 'Anfitrión',
+    email: hostUser.email,
+    elo: hostUser.elo || 1200,
+    category: hostUser.category || '4ta',
+    matchesPlayed: 0,
+    matchesWon: 0,
+    winStreak: 0,
+    favoritePosition: hostUser.favoritePosition || 'drive'
+  }));
   const [slot2, setSlot2] = useState<CommunityPlayer | null>(null);
   const [slot3, setSlot3] = useState<CommunityPlayer | null>(null);
   const [slot4, setSlot4] = useState<CommunityPlayer | null>(null);
 
   const [activeSlotTarget, setActiveSlotTarget] = useState<2 | 3 | 4 | null>(null);
   const [newPlayerName, setNewPlayerName] = useState('');
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [copiedLink, setCopiedLink] = useState<'match' | 'tv' | null>(null);
 
   // Real-time synchronization with Firestore
   useEffect(() => {
@@ -61,7 +80,7 @@ export const MatchLobbyQrView: React.FC<Props> = ({
         slot3,
         slot4
       },
-      teams: {
+      teams: teams || {
         team1: {
           id: 'team1',
           name: 'Pareja 1',
@@ -106,24 +125,41 @@ export const MatchLobbyQrView: React.FC<Props> = ({
     return () => unsubscribe();
   }, [matchId, hostUser.id, hostUser.name, rules]);
 
-  // Available real players from roster (excluding already picked)
-  const pickedIds = [slot1?.id, slot2?.id, slot3?.id, slot4?.id].filter(Boolean);
-  const availablePlayers = communityService.getPlayers().filter(p => 
-    !pickedIds.includes(p.id) && (!searchQuery || p.name.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const availablePlayers: CommunityPlayer[] = [];
 
-  // Current Share URL with hash
-  const shareUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}${window.location.pathname}#match=${matchId}&court=${encodeURIComponent(rules.courtName || 'Padel Central')}`
-    : `https://padelmatch.web.app/#match=${matchId}`;
+  const resolveShareOrigin = (): string => {
+    if (typeof window === 'undefined') return CANONICAL_APP_URL;
+    const { origin, hostname, protocol } = window.location;
+    if (
+      !origin ||
+      protocol === 'file:' ||
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1'
+    ) {
+      return CANONICAL_APP_URL;
+    }
+    return origin;
+  };
 
-  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(shareUrl)}&bgcolor=0e1524&color=00e676&margin=10`;
+  // Current Share URLs with hash
+  const shareOrigin = resolveShareOrigin();
+  const shareUrl = `${shareOrigin}/#match=${encodeURIComponent(matchId)}`;
+  const tvShareUrl = `${shareOrigin}/#tv=${encodeURIComponent(matchId)}`;
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(shareUrl).then(() => {
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
+  const handleCopyLink = (target: 'match' | 'tv') => {
+    const url = target === 'match' ? shareUrl : tvShareUrl;
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedLink(target);
+      setTimeout(() => setCopiedLink(null), 2500);
     }).catch(() => {});
+  };
+
+  const handleShareWhatsApp = () => {
+    const text =
+      `🎾 *Únete al partido en ${rules.courtName || 'PadelMatch'}*\n` +
+      `Sala: ${matchId}\n\n` +
+      `Toca el enlace para entrar en 1 toque:\n${shareUrl}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   };
 
   const handleSelectPlayer = (player: CommunityPlayer) => {
@@ -139,7 +175,6 @@ export const MatchLobbyQrView: React.FC<Props> = ({
     }
     setActiveSlotTarget(null);
     setNewPlayerName('');
-    setSearchQuery('');
   };
 
   const handleRemoveSlot = (slotKey: 'slot2' | 'slot3' | 'slot4') => {
@@ -153,21 +188,53 @@ export const MatchLobbyQrView: React.FC<Props> = ({
     e.preventDefault();
     if (!newPlayerName.trim()) return;
 
-    const created = communityService.addPlayer({
+    const created: CommunityPlayer = {
+      id: `guest-${Math.random().toString(36).substring(2, 8)}`,
       name: newPlayerName.trim(),
+      elo: 1200,
       category: '4ta',
-      favoritePosition: 'ambas'
-    });
+      matchesPlayed: 0,
+      matchesWon: 0,
+      winStreak: 0,
+      favoritePosition: 'ambas',
+      leadSource: 'qr_guest'
+    };
 
     handleSelectPlayer(created);
   };
 
-  const allPlayersReady = !!(slot1 && slot2 && slot3 && slot4);
+  const buildResolvedPlayers = (): [CommunityPlayer, CommunityPlayer, CommunityPlayer, CommunityPlayer] => {
+    const fallbackPlayer = (id: string, name: string, pos: 'drive' | 'reves'): CommunityPlayer => ({
+      id,
+      name,
+      elo: 1200,
+      category: '4ta',
+      matchesPlayed: 0,
+      matchesWon: 0,
+      winStreak: 0,
+      favoritePosition: pos
+    });
 
-  const handleProceed = () => {
-    if (allPlayersReady) {
-      matchSyncService.updateMatchStatus(matchId, 'court_enrollment');
-      onConfirmPlayers([slot1, slot2!, slot3!, slot4!]);
+    return [
+      slot1,
+      slot2 || fallbackPlayer(teams?.team1.player2.id || 'p2', teams?.team1.player2.name || 'Jugador 2', 'reves'),
+      slot3 || fallbackPlayer(teams?.team2.player1.id || 'p3', teams?.team2.player1.name || 'Jugador 3', 'drive'),
+      slot4 || fallbackPlayer(teams?.team2.player2.id || 'p4', teams?.team2.player2.name || 'Jugador 4', 'reves')
+    ];
+  };
+
+  const handleProceedToAlignment = () => {
+    const resolved = buildResolvedPlayers();
+    matchSyncService.updateMatchStatus(matchId, 'court_enrollment');
+    onConfirmPlayers(resolved);
+  };
+
+  const handleStartDirect = () => {
+    const resolved = buildResolvedPlayers();
+    if (onStartDirectScoreboard) {
+      onStartDirectScoreboard(resolved);
+    } else {
+      handleProceedToAlignment();
     }
   };
 
@@ -212,11 +279,13 @@ export const MatchLobbyQrView: React.FC<Props> = ({
                     <span style={hostBadgeStyle}>ANFITRIÓN</span>
                   )}
                 </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', gap: '8px', marginTop: '2px' }}>
-                  <span>Cat: {player.category}</span>
-                  <span>•</span>
-                  <span style={{ color: 'var(--gold-primary)' }}>ELO: {player.elo}</span>
-                </div>
+                {FEATURE_FLAGS.ENABLE_COMMUNITY_ELO && (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', gap: '8px', marginTop: '2px' }}>
+                    <span>Cat: {player.category}</span>
+                    <span>•</span>
+                    <span style={{ color: 'var(--gold-primary)' }}>ELO: {player.elo}</span>
+                  </div>
+                )}
               </>
             ) : (
               <div>
@@ -262,7 +331,7 @@ export const MatchLobbyQrView: React.FC<Props> = ({
       <header style={headerStyle}>
         <button onClick={onBackToDashboard} style={backBtnStyle}>
           <ArrowLeft size={18} />
-          <span>Configuración</span>
+          <span>Inicio</span>
         </button>
 
         <div style={{ textAlign: 'center' }}>
@@ -293,14 +362,17 @@ export const MatchLobbyQrView: React.FC<Props> = ({
           </div>
 
           <div style={qrWrapperStyle}>
-            <img 
-              src={qrImageUrl} 
-              alt="Código QR de incorporación al partido" 
-              style={{ width: '100%', height: 'auto', display: 'block', borderRadius: '12px' }} 
+            <QRCodeSVG
+              value={shareUrl}
+              size={220}
+              bgColor="#ffffff"
+              fgColor="#070a10"
+              level="H"
+              includeMargin={true}
             />
           </div>
 
-          <div style={{ marginTop: '16px', display: 'flex', gap: '8px' }}>
+          <div style={{ marginTop: '16px', width: '100%', display: 'flex', gap: '8px' }}>
             <input 
               type="text" 
               readOnly 
@@ -308,14 +380,59 @@ export const MatchLobbyQrView: React.FC<Props> = ({
               style={linkInputStyle} 
             />
             <button 
-              onClick={handleCopyLink} 
+              type="button"
+              onClick={() => handleCopyLink('match')} 
               style={copyBtnStyle}
-              title="Copiar enlace"
+              title="Copiar enlace de jugadores"
             >
-              {copiedLink ? <Check size={16} color="var(--team1-primary)" /> : <Copy size={16} />}
-              <span>{copiedLink ? 'Copiado' : 'Copiar'}</span>
+              {copiedLink === 'match' ? <Check size={16} color="var(--team1-primary)" /> : <Copy size={16} />}
+              <span>{copiedLink === 'match' ? 'Copiado' : 'Copiar'}</span>
             </button>
           </div>
+
+          <div style={{ marginTop: '10px', width: '100%', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={handleShareWhatsApp} style={whatsappShareBtnStyle}>
+              <Share2 size={15} />
+              <span>Enviar por WhatsApp</span>
+            </button>
+            {FEATURE_FLAGS.COURT_TV_MODE && (
+              <button
+                type="button"
+                onClick={() => handleCopyLink('tv')}
+                style={tvCopyBtnStyle}
+                title={tvShareUrl}
+              >
+                {copiedLink === 'tv' ? <Check size={15} color="var(--team1-primary)" /> : <Tv size={15} />}
+                <span>{copiedLink === 'tv' ? 'TV Copiado' : 'Copiar #tv='}</span>
+              </button>
+            )}
+          </div>
+
+          {FEATURE_FLAGS.COURT_TV_MODE && onOpenTvMode && (
+            <button
+              type="button"
+              onClick={onOpenTvMode}
+              style={{
+                marginTop: '8px',
+                width: '100%',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                background: 'rgba(0, 176, 255, 0.1)',
+                border: '1px solid rgba(0, 176, 255, 0.3)',
+                color: 'var(--team2-primary)',
+                fontWeight: 800,
+                fontSize: '0.82rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                cursor: 'pointer'
+              }}
+            >
+              <Tv size={15} />
+              <span>Abrir Modo Court TV en esta pantalla</span>
+            </button>
+          )}
 
           <div style={rulesSummaryPillStyle}>
             <span>{rules.courtName}</span>
@@ -335,7 +452,7 @@ export const MatchLobbyQrView: React.FC<Props> = ({
                 Jugadores de la Cancha
               </h2>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                Se requieren 4 participantes para el partido
+                Opcional: pueden escanear el QR ahora o durante el partido
               </p>
             </div>
 
@@ -353,20 +470,27 @@ export const MatchLobbyQrView: React.FC<Props> = ({
             {renderSlotCard(4, slot4, () => handleRemoveSlot('slot4'), () => setActiveSlotTarget(4))}
           </div>
 
-          {/* CTA Button when 4 ready */}
-          <div style={{ marginTop: '24px' }}>
+          {/* CTA Buttons: Never block starting the match! */}
+          <div style={{ marginTop: '24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <button
-              onClick={handleProceed}
-              disabled={!allPlayersReady}
+              type="button"
+              onClick={handleStartDirect}
               style={{
                 ...proceedBtnStyle,
-                opacity: allPlayersReady ? 1 : 0.45,
-                cursor: allPlayersReady ? 'pointer' : 'not-allowed',
-                boxShadow: allPlayersReady ? '0 4px 25px var(--team1-glow)' : 'none'
+                cursor: 'pointer',
+                boxShadow: '0 4px 25px var(--team1-glow)'
               }}
             >
-              <span>{allPlayersReady ? 'Confirmar y Asignar Parejas' : 'Esperando 4 Jugadores...'}</span>
-              <ChevronRight size={20} />
+              <Play size={19} fill="currentColor" />
+              <span>Iniciar Marcador en Cancha Ahora</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleProceedToAlignment}
+              style={alignSecondaryBtnStyle}
+            >
+              <span>Alinear Posiciones en Cancha 2D (Opcional)</span>
+              <ChevronRight size={17} />
             </button>
           </div>
         </div>
@@ -492,11 +616,61 @@ const qrCardStyle: React.CSSProperties = {
 const qrWrapperStyle: React.CSSProperties = {
   width: '240px',
   height: '240px',
-  padding: '8px',
-  background: 'var(--bg-card)',
-  border: '2px solid rgba(0, 230, 118, 0.3)',
+  padding: '10px',
+  background: '#ffffff',
+  border: '2px solid rgba(0, 230, 118, 0.35)',
   borderRadius: '16px',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
   boxShadow: '0 0 30px rgba(0, 230, 118, 0.15)'
+};
+
+const whatsappShareBtnStyle: React.CSSProperties = {
+  flex: 1,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '6px',
+  padding: '9px 12px',
+  borderRadius: 'var(--radius-sm)',
+  background: 'rgba(0, 230, 118, 0.14)',
+  border: '1px solid rgba(0, 230, 118, 0.35)',
+  color: 'var(--team1-primary)',
+  fontWeight: 800,
+  fontSize: '0.82rem',
+  cursor: 'pointer'
+};
+
+const tvCopyBtnStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '6px',
+  padding: '9px 12px',
+  borderRadius: 'var(--radius-sm)',
+  background: 'rgba(0, 176, 255, 0.12)',
+  border: '1px solid rgba(0, 176, 255, 0.35)',
+  color: 'var(--team2-primary)',
+  fontWeight: 800,
+  fontSize: '0.82rem',
+  cursor: 'pointer'
+};
+
+const alignSecondaryBtnStyle: React.CSSProperties = {
+  width: '100%',
+  padding: '11px 14px',
+  background: 'var(--bg-elevated)',
+  color: 'var(--text-main)',
+  border: '1px solid var(--border-medium)',
+  borderRadius: 'var(--radius-md)',
+  fontWeight: 700,
+  fontSize: '0.86rem',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '6px',
+  cursor: 'pointer'
 };
 
 const linkInputStyle: React.CSSProperties = {

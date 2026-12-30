@@ -3,7 +3,7 @@ import type { CommunityPlayer, PlayerCategory, DominantHand } from '../types/pad
 import type { SyncedMatchRoom } from '../services/matchSyncService';
 import type { UserSession } from '../services/authService';
 import { matchSyncService } from '../services/matchSyncService';
-import { communityService } from '../services/communityService';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 import { 
   Users, 
   CheckCircle2, 
@@ -78,7 +78,7 @@ export const MatchParticipantJoinView: React.FC<Props> = ({
     const newPlayer: CommunityPlayer = {
       id: currentUser?.id || 'guest-' + Math.random().toString(36).substring(2, 8),
       name: name.trim(),
-      phone: phone.trim() || undefined,
+      phone: FEATURE_FLAGS.ENABLE_COMMUNITY_ELO ? (phone.trim() || undefined) : undefined,
       dominantHand,
       category,
       favoritePosition: position,
@@ -89,9 +89,6 @@ export const MatchParticipantJoinView: React.FC<Props> = ({
       plan: currentUser?.plan || 'free',
       leadSource: 'qr_guest'
     };
-
-    // Keep lead registered in community directory for post-match recaps
-    communityService.addPlayer(newPlayer);
 
     const success = await matchSyncService.joinSlot(room.id, selectedSlotKey, newPlayer);
     setIsSubmitting(false);
@@ -227,7 +224,7 @@ export const MatchParticipantJoinView: React.FC<Props> = ({
                   <span style={hostPillStyle}>ORGANIZADOR</span>
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                  Cat: {room.slots.slot1.category} • ELO {room.slots.slot1.elo}
+                  Pareja 1 • En cancha
                 </div>
               </div>
               <CheckCircle2 size={18} color="var(--team1-primary)" />
@@ -266,7 +263,7 @@ export const MatchParticipantJoinView: React.FC<Props> = ({
                           {isMe && <span style={mePillStyle}>TÚ</span>}
                         </div>
                         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                          Cat: {player.category} • Pos: {player.favoritePosition}
+                          {slotNumber === 2 ? 'Pareja 1' : 'Pareja 2'} • Listo
                         </div>
                       </>
                     ) : (
@@ -378,148 +375,144 @@ export const MatchParticipantJoinView: React.FC<Props> = ({
                 </span>
               </div>
 
-              {/* WhatsApp Phone - Optional */}
-              <div style={{ marginBottom: '14px' }}>
-                <label style={labelStyle}>
-                  <Phone size={13} color="var(--team1-primary)" style={{ display: 'inline', marginRight: '5px' }} />
-                  Tu WhatsApp <span style={{ color: 'var(--text-dim)', fontWeight: 400 }}>(Opcional)</span>
-                </label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={e => setPhone(e.target.value)}
-                  placeholder="+56 9 1234 5678"
-                  style={inputStyle}
-                  autoComplete="tel"
-                />
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '4px', display: 'block' }}>
-                  📲 Te enviaremos tu tarjeta con el resultado y estadísticas al terminar
-                </span>
-              </div>
-
-              {/* Collapsible Advanced Options Toggle */}
-              <div style={{ marginBottom: '16px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}
-                  style={{
-                    background: 'transparent',
-                    border: '1px dashed var(--border-subtle)',
-                    borderRadius: '8px',
-                    padding: '8px 12px',
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    color: 'var(--text-muted)',
-                    fontSize: '0.76rem',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <span>⚙️ Ajustar categoría, mano hábil o posición (Opcional)</span>
-                  {showAdvancedOptions ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </button>
-
-                {showAdvancedOptions && (
-                  <div style={{ background: 'var(--bg-elevated)', borderRadius: '8px', padding: '12px', marginTop: '8px', border: '1px solid var(--border-subtle)' }}>
-                    {/* Dominant Hand */}
-                    <div style={{ marginBottom: '12px' }}>
-                      <label style={labelStyle}>
-                        <Hand size={12} color="var(--gold-primary)" style={{ display: 'inline', marginRight: '4px' }} />
-                        Mano Hábil
-                      </label>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                        {[
-                          { id: 'diestro', label: '🎾 Diestro' },
-                          { id: 'zurdo', label: '⭐ Zurdo' }
-                        ].map(h => (
-                          <button
-                            key={h.id}
-                            type="button"
-                            onClick={() => setDominantHand(h.id as DominantHand)}
-                            style={{
-                              padding: '6px 4px',
-                              borderRadius: '6px',
-                              fontSize: '0.75rem',
-                              fontWeight: 800,
-                              textAlign: 'center',
-                              background: dominantHand === h.id ? 'rgba(0, 230, 118, 0.15)' : 'var(--bg-surface)',
-                              color: dominantHand === h.id ? 'var(--team1-primary)' : 'var(--text-muted)',
-                              border: '1px solid ' + (dominantHand === h.id ? 'var(--team1-primary)' : 'var(--border-subtle)')
-                            }}
-                          >
-                            {h.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Category */}
-                    <div style={{ marginBottom: '12px' }}>
-                      <label style={labelStyle}>Categoría</label>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px' }}>
-                        {(['1ra', '2da', '3ra', '4ta', '5ta', '6ta', '7ma', 'Iniciación'] as const).map(cat => (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={() => setCategory(cat)}
-                            style={{
-                              padding: '5px 2px',
-                              borderRadius: '4px',
-                              fontSize: '0.72rem',
-                              fontWeight: 800,
-                              textAlign: 'center',
-                              background: category === cat ? 'var(--team1-primary)' : 'var(--bg-surface)',
-                              color: category === cat ? '#070a10' : 'var(--text-muted)',
-                              border: '1px solid ' + (category === cat ? 'var(--team1-primary)' : 'var(--border-subtle)')
-                            }}
-                          >
-                            {cat}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Preferred Position */}
-                    <div>
-                      <label style={labelStyle}>Lado de Cancha Preferido</label>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
-                        {[
-                          { id: 'drive', label: 'Drive' },
-                          { id: 'reves', label: 'Revés' },
-                          { id: 'ambas', label: 'Ambos' }
-                        ].map(pos => (
-                          <button
-                            key={pos.id}
-                            type="button"
-                            onClick={() => setPosition(pos.id as any)}
-                            style={{
-                              padding: '6px 4px',
-                              borderRadius: '6px',
-                              fontSize: '0.75rem',
-                              fontWeight: 800,
-                              textAlign: 'center',
-                              background: position === pos.id ? 'rgba(0, 230, 118, 0.15)' : 'var(--bg-surface)',
-                              color: position === pos.id ? 'var(--team1-primary)' : 'var(--text-muted)',
-                              border: '1px solid ' + (position === pos.id ? 'var(--team1-primary)' : 'var(--border-subtle)')
-                            }}
-                          >
-                            {pos.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+              {/* Optional phone & advanced options only if community ELO is enabled */}
+              {FEATURE_FLAGS.ENABLE_COMMUNITY_ELO && (
+                <>
+                  <div style={{ marginBottom: '14px' }}>
+                    <label style={labelStyle}>
+                      <Phone size={13} color="var(--team1-primary)" style={{ display: 'inline', marginRight: '5px' }} />
+                      Tu WhatsApp <span style={{ color: 'var(--text-dim)', fontWeight: 400 }}>(Opcional)</span>
+                    </label>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={e => setPhone(e.target.value)}
+                      placeholder="+56 9 1234 5678"
+                      style={inputStyle}
+                      autoComplete="tel"
+                    />
                   </div>
-                )}
-              </div>
 
-              {/* Slot Selector */}
+                  <div style={{ marginBottom: '16px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}
+                      style={{
+                        background: 'transparent',
+                        border: '1px dashed var(--border-subtle)',
+                        borderRadius: '8px',
+                        padding: '8px 12px',
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        color: 'var(--text-muted)',
+                        fontSize: '0.76rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <span>⚙️ Ajustar categoría, mano hábil o posición (Opcional)</span>
+                      {showAdvancedOptions ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+
+                    {showAdvancedOptions && (
+                      <div style={{ background: 'var(--bg-elevated)', borderRadius: '8px', padding: '12px', marginTop: '8px', border: '1px solid var(--border-subtle)' }}>
+                        <div style={{ marginBottom: '12px' }}>
+                          <label style={labelStyle}>
+                            <Hand size={12} color="var(--gold-primary)" style={{ display: 'inline', marginRight: '4px' }} />
+                            Mano Hábil
+                          </label>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                            {[
+                              { id: 'diestro', label: '🎾 Diestro' },
+                              { id: 'zurdo', label: '⭐ Zurdo' }
+                            ].map(h => (
+                              <button
+                                key={h.id}
+                                type="button"
+                                onClick={() => setDominantHand(h.id as DominantHand)}
+                                style={{
+                                  padding: '6px 4px',
+                                  borderRadius: '6px',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 800,
+                                  textAlign: 'center',
+                                  background: dominantHand === h.id ? 'rgba(0, 230, 118, 0.15)' : 'var(--bg-surface)',
+                                  color: dominantHand === h.id ? 'var(--team1-primary)' : 'var(--text-muted)',
+                                  border: '1px solid ' + (dominantHand === h.id ? 'var(--team1-primary)' : 'var(--border-subtle)')
+                                }}
+                              >
+                                {h.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div style={{ marginBottom: '12px' }}>
+                          <label style={labelStyle}>Categoría</label>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px' }}>
+                            {(['1ra', '2da', '3ra', '4ta', '5ta', '6ta', '7ma', 'Iniciación'] as const).map(cat => (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => setCategory(cat)}
+                                style={{
+                                  padding: '5px 2px',
+                                  borderRadius: '4px',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 800,
+                                  textAlign: 'center',
+                                  background: category === cat ? 'var(--team1-primary)' : 'var(--bg-surface)',
+                                  color: category === cat ? '#070a10' : 'var(--text-muted)',
+                                  border: '1px solid ' + (category === cat ? 'var(--team1-primary)' : 'var(--border-subtle)')
+                                }}
+                              >
+                                {cat}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <label style={labelStyle}>Lado de Cancha Preferido</label>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                            {[
+                              { id: 'drive', label: 'Drive' },
+                              { id: 'reves', label: 'Revés' },
+                              { id: 'ambas', label: 'Ambos' }
+                            ].map(pos => (
+                              <button
+                                key={pos.id}
+                                type="button"
+                                onClick={() => setPosition(pos.id as any)}
+                                style={{
+                                  padding: '6px 4px',
+                                  borderRadius: '6px',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 800,
+                                  textAlign: 'center',
+                                  background: position === pos.id ? 'rgba(0, 230, 118, 0.15)' : 'var(--bg-surface)',
+                                  color: position === pos.id ? 'var(--team1-primary)' : 'var(--text-muted)',
+                                  border: '1px solid ' + (position === pos.id ? 'var(--team1-primary)' : 'var(--border-subtle)')
+                                }}
+                              >
+                                {pos.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Slot Selector (1-Tap Pareja) */}
               <div style={{ marginBottom: '18px' }}>
-                <label style={labelStyle}>Elige tu Posición / Espacio</label>
+                <label style={labelStyle}>Elige tu Pareja en 1 Tap</label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
                   {(['slot2', 'slot3', 'slot4'] as const).map((key, idx) => {
                     const isTaken = !!room.slots[key];
                     const isSelected = selectedSlotKey === key;
+                    const teamLabel = key === 'slot2' ? 'Pareja 1' : key === 'slot3' ? 'Pareja 2 (A)' : 'Pareja 2 (B)';
                     return (
                       <button
                         key={key}
@@ -537,9 +530,9 @@ export const MatchParticipantJoinView: React.FC<Props> = ({
                           border: '1.5px solid ' + (isSelected ? 'var(--team1-primary)' : 'var(--border-subtle)')
                         }}
                       >
-                        <div style={{ fontWeight: 900, fontSize: '0.85rem' }}>Espacio {idx + 2}</div>
+                        <div style={{ fontWeight: 900, fontSize: '0.82rem' }}>{teamLabel}</div>
                         <div style={{ fontSize: '0.68rem', opacity: 0.8 }}>
-                          {isTaken ? 'Ocupado' : 'Disponible'}
+                          {isTaken ? 'Ocupado' : `Cupo ${idx + 2} libre`}
                         </div>
                       </button>
                     );

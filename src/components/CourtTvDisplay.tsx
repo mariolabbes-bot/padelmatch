@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type { MatchScoreState, Team, MatchRules } from '../types/padel';
 import { CircleDot, Sparkles, ArrowRightLeft, Minimize2 } from 'lucide-react';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 
 interface Props {
   state: MatchScoreState;
@@ -207,7 +208,9 @@ export const CourtTvDisplay: React.FC<Props> = ({
             alt="PadelMatch Logo" 
             style={{ width: '22px', height: '22px', borderRadius: '50%', objectFit: 'cover' }} 
           />
-          <span style={{ fontWeight: 900, letterSpacing: '0.06em', color: '#fff' }}>PADELMATCH PRO SAAS</span>
+          <span style={{ fontWeight: 900, letterSpacing: '0.06em', color: '#fff' }}>
+            {FEATURE_FLAGS.ENABLE_SUBSCRIPTIONS ? 'PADELMATCH PRO SAAS' : 'PADELMATCH COURT TV'}
+          </span>
         </div>
       </footer>
     </div>

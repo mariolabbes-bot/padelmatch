@@ -27,6 +27,7 @@ import { authService, type UserSession } from '../services/authService';
 import { themeService, type AppTheme } from '../services/themeService';
 import { getEloTier } from '../engine/eloEngine';
 import { isImageAvatar } from '../utils/imageOptimizer';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 
 interface Props {
   isOpen: boolean;
@@ -119,8 +120,8 @@ export const MobileDrawerMenu: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* User Card */}
-        {currentUser && (
+        {/* User Card (only when profile/social enabled) */}
+        {FEATURE_FLAGS.ENABLE_USER_PROFILE && currentUser && (
           <div 
             style={{
               ...userCardStyle,
@@ -221,38 +222,40 @@ export const MobileDrawerMenu: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Smartwatch / Apple Watch Feature Toggle */}
-          <div style={smartwatchBannerStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{
-                padding: '8px',
-                borderRadius: '8px',
-                background: isSmartwatchActive ? 'rgba(0, 230, 118, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                color: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--text-muted)'
-              }}>
-                <Watch size={20} />
-              </div>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-main)' }}>
-                  Modo Apple Watch / Reloj
+          {/* Smartwatch / Apple Watch Feature Toggle (hidden when ENABLE_SMARTWATCH is false) */}
+          {FEATURE_FLAGS.ENABLE_SMARTWATCH && (
+            <div style={smartwatchBannerStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{
+                  padding: '8px',
+                  borderRadius: '8px',
+                  background: isSmartwatchActive ? 'rgba(0, 230, 118, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                  color: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--text-muted)'
+                }}>
+                  <Watch size={20} />
                 </div>
-                <div style={{ fontSize: '0.7rem', color: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--text-muted)' }}>
-                  {isSmartwatchActive ? 'Activo ("En Reproducción")' : 'Control desde la muñeca'}
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                    Modo Apple Watch / Reloj
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--text-muted)' }}>
+                    {isSmartwatchActive ? 'Activo ("En Reproducción")' : 'Control desde la muñeca'}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <button 
-              onClick={onToggleSmartwatch}
-              style={{
-                ...switchToggleBtnStyle,
-                background: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--bg-elevated)',
-                color: isSmartwatchActive ? '#070a10' : 'var(--text-muted)'
-              }}
-            >
-              {isSmartwatchActive ? 'ACTIVADO' : 'ACTIVAR'}
-            </button>
-          </div>
+              <button 
+                onClick={onToggleSmartwatch}
+                style={{
+                  ...switchToggleBtnStyle,
+                  background: isSmartwatchActive ? 'var(--team1-primary)' : 'var(--bg-elevated)',
+                  color: isSmartwatchActive ? '#070a10' : 'var(--text-muted)'
+                }}
+              >
+                {isSmartwatchActive ? 'ACTIVADO' : 'ACTIVAR'}
+              </button>
+            </div>
+          )}
 
           <div style={dividerStyle} />
 
@@ -265,23 +268,27 @@ export const MobileDrawerMenu: React.FC<Props> = ({
             <span style={pillTagStyle}>Posiciones</span>
           </button>
 
-          <button onClick={() => { onOpenTvMode(); onClose(); }} style={menuItemStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Tv size={18} color="var(--team2-primary)" />
-              <span>Pantalla Gigante (Modo TV)</span>
-            </div>
-            <span style={{ ...pillTagStyle, color: 'var(--team2-primary)' }}>B2B</span>
-          </button>
+          {FEATURE_FLAGS.COURT_TV_MODE && (
+            <button onClick={() => { onOpenTvMode(); onClose(); }} style={menuItemStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Tv size={18} color="var(--team2-primary)" />
+                <span>Pantalla Gigante (Modo TV)</span>
+              </div>
+              <span style={{ ...pillTagStyle, color: 'var(--team2-primary)' }}>#tv=</span>
+            </button>
+          )}
 
-          <button onClick={() => { onOpenCommunity(); onClose(); }} style={menuItemStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Trophy size={18} color="var(--gold-primary)" />
-              <span>Ranking ELO & Comunidad</span>
-            </div>
-            <span style={{ ...pillTagStyle, color: 'var(--gold-primary)' }}>Tabla</span>
-          </button>
+          {FEATURE_FLAGS.ENABLE_COMMUNITY_ELO && (
+            <button onClick={() => { onOpenCommunity(); onClose(); }} style={menuItemStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Trophy size={18} color="var(--gold-primary)" />
+                <span>Ranking ELO & Comunidad</span>
+              </div>
+              <span style={{ ...pillTagStyle, color: 'var(--gold-primary)' }}>Tabla</span>
+            </button>
+          )}
 
-          {onOpenSubscriptionModal && (
+          {FEATURE_FLAGS.ENABLE_SUBSCRIPTIONS && onOpenSubscriptionModal && (
             <button 
               onClick={() => { onOpenSubscriptionModal(); onClose(); }} 
               style={{
@@ -303,7 +310,7 @@ export const MobileDrawerMenu: React.FC<Props> = ({
             </button>
           )}
 
-          {onOpenProfile && currentUser && (
+          {FEATURE_FLAGS.ENABLE_USER_PROFILE && onOpenProfile && currentUser && (
             <button 
               onClick={() => { onOpenProfile(); onClose(); }} 
               style={{
@@ -325,7 +332,7 @@ export const MobileDrawerMenu: React.FC<Props> = ({
             </button>
           )}
 
-          {onOpenAdmin && authService.isAdmin(currentUser) && (
+          {FEATURE_FLAGS.ENABLE_ADMIN && onOpenAdmin && authService.isAdmin(currentUser) && (
             <button 
               onClick={() => { onOpenAdmin(); onClose(); }} 
               style={{
@@ -350,13 +357,15 @@ export const MobileDrawerMenu: React.FC<Props> = ({
           <div style={dividerStyle} />
 
           {/* Settings & Hardware */}
-          <button onClick={() => { onOpenBluetoothModal(); onClose(); }} style={menuItemStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <Bluetooth size={18} color="var(--team1-primary)" />
-              <span>Calibrar Pulsador / Anillo</span>
-            </div>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>Bluetooth</span>
-          </button>
+          {FEATURE_FLAGS.ENABLE_BLUETOOTH_CALIBRATION && (
+            <button onClick={() => { onOpenBluetoothModal(); onClose(); }} style={menuItemStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Bluetooth size={18} color="var(--team1-primary)" />
+                <span>Calibrar Pulsador / Anillo</span>
+              </div>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>Bluetooth</span>
+            </button>
+          )}
 
           <button onClick={() => { onOpenAudioModal(); onClose(); }} style={menuItemStyle}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>

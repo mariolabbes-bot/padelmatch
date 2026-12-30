@@ -1,58 +1,54 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
-import type { 
-  MatchRules, 
-  MatchScoreState, 
-  Team, 
-  HardwareKeyMapping, 
-  TTSSettings, 
+import type {
+  MatchRules,
+  MatchScoreState,
+  Team,
+  HardwareKeyMapping,
+  TTSSettings,
   MatchSnapshot,
   AppViewMode,
-  CommunityPlayer
+  CommunityPlayer,
+  ScheduledMatch
 } from './types/padel';
+import type { UserSession } from './services/authService';
+import { FEATURE_FLAGS } from './config/featureFlags';
 import { createInitialMatchState, scorePoint } from './engine/padelEngine';
 import { ttsService } from './services/ttsService';
+import { audioKeepAliveService } from './services/audioKeepAliveService';
 import { loadSavedKeyMapping } from './services/hardwareInput';
 import { wakeLockService } from './services/wakeLock';
-import { communityService } from './services/communityService';
-import { authService } from './services/authService';
-import type { UserSession } from './services/authService';
 import { smartwatchService } from './services/smartwatchService';
 import { matchSyncService } from './services/matchSyncService';
 import type { SyncedMatchRoom } from './services/matchSyncService';
-import { groupService } from './services/groupService';
-import { notificationService } from './services/notificationService';
-import { scheduleService } from './services/scheduleService';
-import type { ScheduledMatch } from './types/padel';
 
-// Core Flow Views (Eagerly Loaded for Instant In-Court Start)
-import { AuthScreen } from './components/AuthScreen';
-import { HostDashboardView } from './components/HostDashboardView';
+// Core MVP Views (Eagerly Loaded for <15s In-Court Start)
+import { QuickMatchHomeView } from './components/QuickMatchHomeView';
 import { MatchLobbyQrView } from './components/MatchLobbyQrView';
-import { CourtEnrollmentView } from './components/CourtEnrollmentView';
 import { Scoreboard } from './components/Scoreboard';
 import { MatchParticipantJoinView } from './components/MatchParticipantJoinView';
 import { BottomNavBar } from './components/BottomNavBar';
 import { MobileDrawerMenu } from './components/MobileDrawerMenu';
+import { AudioSettingsModal } from './components/AudioSettingsModal';
+import { MatchSetupModal } from './components/MatchSetupModal';
+import { QrShareModal } from './components/QrShareModal';
+import { FinishMatchEarlyModal } from './components/FinishMatchEarlyModal';
+import { InstallPwaPrompt } from './components/InstallPwaPrompt';
+import { FloatingActiveMatchWidget } from './components/FloatingActiveMatchWidget';
 
-// Lazy-Loaded Heavy Views (Code-Splitting for Fast 4G Court Loading)
+// Lazy-Loaded Views & Postponed Modules (Zero initial bundle/snapshot overhead in MVP)
+const AuthScreen = lazy(() => import('./components/AuthScreen').then(m => ({ default: m.AuthScreen })));
+const HostDashboardView = lazy(() => import('./components/HostDashboardView').then(m => ({ default: m.HostDashboardView })));
+const CourtEnrollmentView = lazy(() => import('./components/CourtEnrollmentView').then(m => ({ default: m.CourtEnrollmentView })));
 const CommunityDashboard = lazy(() => import('./components/CommunityDashboard').then(m => ({ default: m.CommunityDashboard })));
 const CourtTvDisplay = lazy(() => import('./components/CourtTvDisplay').then(m => ({ default: m.CourtTvDisplay })));
 const GroupsView = lazy(() => import('./components/GroupsView').then(m => ({ default: m.GroupsView })));
 const UserProfileView = lazy(() => import('./components/UserProfileView').then(m => ({ default: m.UserProfileView })));
 const AdminDashboardView = lazy(() => import('./components/AdminDashboardView').then(m => ({ default: m.AdminDashboardView })));
-
-// Modals
-import { BluetoothCalibrationModal } from './components/BluetoothCalibrationModal';
-import { AudioSettingsModal } from './components/AudioSettingsModal';
-import { MatchSetupModal } from './components/MatchSetupModal';
-import { QrShareModal } from './components/QrShareModal';
-import { MatchVictoryModal } from './components/MatchVictoryModal';
-import { FinishMatchEarlyModal } from './components/FinishMatchEarlyModal';
-import { InstallPwaPrompt } from './components/InstallPwaPrompt';
-import { NotificationsModal } from './components/NotificationsModal';
-import { SubscriptionPlansModal } from './components/SubscriptionPlansModal';
-import { FloatingActiveMatchWidget } from './components/FloatingActiveMatchWidget';
-import { PublicMatchInviteModal } from './components/PublicMatchInviteModal';
+const MatchVictoryModal = lazy(() => import('./components/MatchVictoryModal').then(m => ({ default: m.MatchVictoryModal })));
+const BluetoothCalibrationModal = lazy(() => import('./components/BluetoothCalibrationModal').then(m => ({ default: m.BluetoothCalibrationModal })));
+const NotificationsModal = lazy(() => import('./components/NotificationsModal').then(m => ({ default: m.NotificationsModal })));
+const SubscriptionPlansModal = lazy(() => import('./components/SubscriptionPlansModal').then(m => ({ default: m.SubscriptionPlansModal })));
+const PublicMatchInviteModal = lazy(() => import('./components/PublicMatchInviteModal').then(m => ({ default: m.PublicMatchInviteModal })));
 
 function parseMatchIdFromHash(): string | null {
   if (typeof window === 'undefined') return null;
@@ -65,20 +61,25 @@ function isTvHashMode(): boolean {
   return window.location.hash.includes('tv=');
 }
 
+function generateMatchId(): string {
+  return 'PADEL-' + Math.random().toString(36).substring(2, 7).toUpperCase();
+}
+
 export function App() {
-  // 1. User Authentication Session
-  const [currentUser, setCurrentUser] = useState<UserSession | null>(() => authService.getCurrentUser());
+  // 1. User Authentication Session (Optional / Disabled in MVP)
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
   const [isGlobalDrawerOpen, setIsGlobalDrawerOpen] = useState(false);
 
-  // Scheduled Match Public WhatsApp Invite
+  // Scheduled Match Public WhatsApp Invite (only when ENABLE_SCHEDULE is true)
   const [publicInviteMatchId, setPublicInviteMatchId] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
+    if (!FEATURE_FLAGS.ENABLE_SCHEDULE || typeof window === 'undefined') return null;
     const hash = window.location.hash || '';
     const match = hash.match(/match-invite=([^&]+)/) || hash.match(/scheduled-match=([^&]+)/);
     return match ? decodeURIComponent(match[1]) : null;
   });
 
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_SCHEDULE) return;
     const checkScheduleInvite = () => {
       if (typeof window === 'undefined') return;
       const hash = window.location.hash || '';
@@ -92,7 +93,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = authService.subscribe(setCurrentUser);
+    if (!FEATURE_FLAGS.ENABLE_AUTH_REQUIRED && !FEATURE_FLAGS.ENABLE_SOCIAL) return;
+    let unsubscribe = () => {};
+    import('./services/authService').then(({ authService }) => {
+      setCurrentUser(authService.getCurrentUser());
+      unsubscribe = authService.subscribe(setCurrentUser);
+    });
     return () => unsubscribe();
   }, []);
 
@@ -104,7 +110,7 @@ export function App() {
       return ''; // User scanned someone else's match QR code
     }
     if (saved) return saved;
-    const newId = 'PADEL-' + Math.random().toString(36).substring(2, 7).toUpperCase();
+    const newId = generateMatchId();
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.setItem('padel_created_match_id', newId);
     }
@@ -119,11 +125,11 @@ export function App() {
   const [isLoadingRoom, setIsLoadingRoom] = useState<boolean>(() => !!parseMatchIdFromHash());
 
   // Determine whether this client is the host or an invited participant
-  const isHost = !hashMatchId || 
-                 hashMatchId === hostCreatedMatchId || 
+  const isHost = !hashMatchId ||
+                 hashMatchId === hostCreatedMatchId ||
                  (!!syncedRoom && !!currentUser && syncedRoom.hostId === currentUser.id);
 
-  // 3. Active View Navigation
+  // 3. Active View Navigation (Zero auth gate in MVP)
   const [currentView, setCurrentView] = useState<AppViewMode>(() => {
     const hash = typeof window !== 'undefined' ? window.location.hash : '';
     if (hash.includes('tv=')) {
@@ -137,21 +143,20 @@ export function App() {
       }
       return 'participant_join';
     }
-    if (hash.includes('join-group=')) {
-      return authService.isAuthenticated() ? 'groups' : 'auth';
+    if (FEATURE_FLAGS.ENABLE_GROUPS && hash.includes('join-group=')) {
+      return currentUser ? 'groups' : (FEATURE_FLAGS.ENABLE_AUTH_REQUIRED ? 'auth' : 'host_dashboard');
     }
-    if (hash.includes('admin')) {
-      const u = authService.getCurrentUser();
-      return authService.isAdmin(u) ? 'admin' : (authService.isAuthenticated() ? 'host_dashboard' : 'auth');
+    if (FEATURE_FLAGS.ENABLE_ADMIN && hash.includes('admin')) {
+      return FEATURE_FLAGS.ENABLE_AUTH_REQUIRED ? 'auth' : 'host_dashboard';
     }
-    return authService.isAuthenticated() ? 'host_dashboard' : 'auth';
+    return FEATURE_FLAGS.ENABLE_AUTH_REQUIRED ? 'auth' : 'host_dashboard';
   });
 
-  // Automatic Join Group from WhatsApp Invitation
+  // Automatic Join Group from WhatsApp Invitation (only when ENABLE_GROUPS is true)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!FEATURE_FLAGS.ENABLE_GROUPS || !currentUser) return;
 
-    const checkJoinGroup = () => {
+    const checkJoinGroup = async () => {
       if (typeof window === 'undefined') return;
       const hash = window.location.hash || '';
       const search = window.location.search || '';
@@ -170,6 +175,10 @@ export function App() {
       }
 
       if (targetGroupId) {
+        const [{ groupService }, { notificationService }] = await Promise.all([
+          import('./services/groupService'),
+          import('./services/notificationService')
+        ]);
         groupService.joinGroup(targetGroupId, currentUser);
         if (typeof sessionStorage !== 'undefined') {
           sessionStorage.removeItem('padel_pending_join_group');
@@ -190,7 +199,7 @@ export function App() {
     return () => window.removeEventListener('hashchange', checkJoinGroup);
   }, [currentUser]);
 
-  // Listen to hash changes (e.g. scanning QR code while app tab is open)
+  // Listen to hash changes (e.g. scanning QR code or opening #tv= while app tab is open)
   useEffect(() => {
     const handleHashChange = () => {
       const newHashId = parseMatchIdFromHash();
@@ -206,18 +215,20 @@ export function App() {
           setCurrentView('participant_join');
           setIsLoadingRoom(true);
         }
-      } else if (window.location.hash.includes('admin')) {
-        if (authService.isAdmin(currentUser)) {
-          setCurrentView('admin');
-        } else {
-          setCurrentView('host_dashboard');
-        }
+      } else if (FEATURE_FLAGS.ENABLE_ADMIN && window.location.hash.includes('admin')) {
+        import('./services/authService').then(({ authService }) => {
+          if (authService.isAdmin(currentUser)) {
+            setCurrentView('admin');
+          } else {
+            setCurrentView('host_dashboard');
+          }
+        });
       }
     };
 
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
+  }, [currentUser]);
 
   // 4. Match Rules & Configuration
   const [rules, setRules] = useState<MatchRules>({
@@ -262,7 +273,7 @@ export function App() {
   const [isSubscriptionModalOpen, setIsSubscriptionModalOpen] = useState(false);
 
   // 8. Hardware & Audio State
-  const [keyMapping, setKeyMapping] = useState<HardwareKeyMapping>(loadSavedKeyMapping);
+  const [keyMapping] = useState<HardwareKeyMapping>(loadSavedKeyMapping);
   const [ttsSettings, setTtsSettings] = useState<TTSSettings>({
     enabled: true,
     voiceName: '',
@@ -277,8 +288,21 @@ export function App() {
   const [matchElapsedSeconds, setMatchElapsedSeconds] = useState(0);
   const lastScoreTimeRef = useRef<number>(0);
 
+  const ensureAudioAndKeepAlive = useCallback(() => {
+    ttsService.unlockAudioContext();
+    if (FEATURE_FLAGS.AUDIO_KEEP_ALIVE_30HZ && ttsSettings.enabled && !audioKeepAliveService.isRunning()) {
+      audioKeepAliveService.startKeepAliveEngine();
+    }
+  }, [ttsSettings.enabled]);
+
   useEffect(() => {
-    let timer: any = null;
+    if (!ttsSettings.enabled && audioKeepAliveService.isRunning()) {
+      audioKeepAliveService.stopKeepAliveEngine();
+    }
+  }, [ttsSettings.enabled]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
     if ((currentView === 'scoreboard' || currentView === 'court_tv') && !state.isPaused && !state.isMatchOver) {
       timer = setInterval(() => {
         setMatchElapsedSeconds(s => s + 1);
@@ -289,7 +313,7 @@ export function App() {
     };
   }, [currentView, state.isPaused, state.isMatchOver]);
 
-  // Real-time synchronization of match room
+  // Real-time synchronization of match room (single matches/{matchId} doc)
   useEffect(() => {
     if (!activeMatchId) return;
 
@@ -329,22 +353,24 @@ export function App() {
     return () => unsubscribe();
   }, []);
 
-  // Request Screen Wake Lock on mount
+  // Request Screen Wake Lock on mount / court usage
   useEffect(() => {
     wakeLockService.requestLock();
     return () => wakeLockService.releaseLock();
   }, []);
 
-  // Subscribe to Smartwatch Service state
+  // Subscribe to Smartwatch Service state (only when ENABLE_SMARTWATCH is true)
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_SMARTWATCH) return;
     const unsubscribe = smartwatchService.subscribeState(s => {
       setIsSmartwatchActive(s.isActive);
     });
     return () => unsubscribe();
   }, []);
 
-  // Update Apple Watch display whenever score, rest or pause changes
+  // Update Apple Watch display ONLY when ENABLE_SMARTWATCH is true and active
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_SMARTWATCH || !isSmartwatchActive) return;
     const curSet = state.sets[state.currentSetIndex] || { team1: 0, team2: 0 };
     smartwatchService.updateScoreDisplay({
       team1Name: teams.team1.name,
@@ -362,7 +388,7 @@ export function App() {
       isPaused: state.isPaused,
       servingTeamName: teams[state.servingTeam].name
     });
-  }, [state, teams, rules]);
+  }, [state, teams, rules, isSmartwatchActive]);
 
   // Rest countdown timer (decrements every 1 second during side change rest)
   useEffect(() => {
@@ -403,29 +429,74 @@ export function App() {
     return () => clearInterval(timer);
   }, [state.isResting, state.isPaused, state.isMatchOver, teams, ttsSettings, isHost, activeMatchId]);
 
-  // Handle Match Over & Save to Community History
+  // Handle Match Over & Optional Save to Community History
   useEffect(() => {
     if (state.isMatchOver && state.winner) {
       setIsVictoryModalOpen(true);
+      audioKeepAliveService.stopKeepAliveEngine();
 
-      // Auto-save to Community History
-      communityService.saveMatchResult(
-        rules.courtName || 'Cancha Central',
-        teams.team1.name,
-        [teams.team1.player1.name, teams.team1.player2.name],
-        teams.team2.name,
-        [teams.team2.player1.name, teams.team2.player2.name],
-        state.sets,
-        state.winner,
-        18,
-        'completed'
-      );
+      if (FEATURE_FLAGS.ENABLE_COMMUNITY_ELO) {
+        import('./services/communityService').then(({ communityService }) => {
+          communityService.saveMatchResult(
+            rules.courtName || 'Cancha Central',
+            teams.team1.name,
+            [teams.team1.player1.name, teams.team1.player2.name],
+            teams.team2.name,
+            [teams.team2.player1.name, teams.team2.player2.name],
+            state.sets,
+            state.winner!,
+            18,
+            'completed'
+          );
+        });
+      }
     }
   }, [state.isMatchOver, state.winner, rules.courtName, teams, state.sets]);
 
-  // Skip Rest immediately (from phone button or Apple Watch button)
+  // Ensure Firestore room exists when host starts or shares QR/TV
+  const ensureHostMatchRoom = useCallback((
+    roomId: string,
+    roomRules: MatchRules,
+    roomTeams: { team1: Team; team2: Team },
+    roomScore: MatchScoreState,
+    roomStatus: SyncedMatchRoom['status']
+  ) => {
+    if (!roomId) return;
+    const hostId = currentUser?.id || 'guest';
+    const hostName = currentUser?.name || roomTeams.team1.player1.name || 'Anfitrión';
+
+    matchSyncService.createOrUpdateMatchRoom({
+      id: roomId,
+      hostId,
+      hostName,
+      courtName: roomRules.courtName || 'Pista 1',
+      rules: roomRules,
+      status: roomStatus,
+      slots: {
+        slot1: {
+          id: hostId,
+          name: roomTeams.team1.player1.name || hostName,
+          elo: currentUser?.elo || 1200,
+          category: currentUser?.category || '4ta',
+          matchesPlayed: 0,
+          matchesWon: 0,
+          winStreak: 0,
+          favoritePosition: 'drive'
+        },
+        slot2: syncedRoom?.slots?.slot2 ?? null,
+        slot3: syncedRoom?.slots?.slot3 ?? null,
+        slot4: syncedRoom?.slots?.slot4 ?? null
+      },
+      teams: roomTeams,
+      scoreState: roomScore,
+      createdAt: syncedRoom?.createdAt || Date.now(),
+      updatedAt: Date.now()
+    });
+  }, [currentUser, syncedRoom]);
+
+  // Skip Rest immediately
   const handleSkipRest = useCallback(() => {
-    ttsService.unlockAudioContext();
+    ensureAudioAndKeepAlive();
     setState(s => {
       const next = {
         ...s,
@@ -440,11 +511,11 @@ export function App() {
     });
     const serverTeamName = teams[state.servingTeam].name;
     ttsService.speak(`A jugar. Al saque ${serverTeamName}.`, ttsSettings);
-  }, [teams, state.servingTeam, ttsSettings, activeMatchId]);
+  }, [ensureAudioAndKeepAlive, teams, state.servingTeam, ttsSettings, activeMatchId]);
 
   // Toggle Pause match
   const handleTogglePause = useCallback(() => {
-    ttsService.unlockAudioContext();
+    ensureAudioAndKeepAlive();
     setState(s => {
       const willBePaused = !s.isPaused;
       if (willBePaused) {
@@ -462,16 +533,17 @@ export function App() {
       }
       return next;
     });
-  }, [teams, ttsSettings, activeMatchId]);
+  }, [ensureAudioAndKeepAlive, teams, ttsSettings, activeMatchId]);
 
-  // Finish match early with custom status (e.g. unfinished, time expired, retired)
+  // Finish match early with custom status
   const handleConfirmEarlyFinish = useCallback((params: {
     status: 'unfinished' | 'completed' | 'retired';
     winner: 'team1' | 'team2' | 'none';
     reasonText: string;
   }) => {
-    ttsService.unlockAudioContext();
+    ensureAudioAndKeepAlive();
     setIsFinishEarlyModalOpen(false);
+    audioKeepAliveService.stopKeepAliveEngine();
 
     const finalState: MatchScoreState = {
       ...state,
@@ -488,39 +560,41 @@ export function App() {
       matchSyncService.updateMatchScore(activeMatchId, finalState);
     }
 
-    communityService.saveMatchResult(
-      rules.courtName || 'Cancha Central',
-      teams.team1.name,
-      [teams.team1.player1.name, teams.team1.player2.name],
-      teams.team2.name,
-      [teams.team2.player1.name, teams.team2.player2.name],
-      state.sets,
-      params.winner,
-      18,
-      params.status
-    );
+    if (FEATURE_FLAGS.ENABLE_COMMUNITY_ELO) {
+      import('./services/communityService').then(({ communityService }) => {
+        communityService.saveMatchResult(
+          rules.courtName || 'Cancha Central',
+          teams.team1.name,
+          [teams.team1.player1.name, teams.team1.player2.name],
+          teams.team2.name,
+          [teams.team2.player1.name, teams.team2.player2.name],
+          state.sets,
+          params.winner,
+          18,
+          params.status
+        );
+      });
+    }
 
     ttsService.speak(params.reasonText, ttsSettings);
     setIsVictoryModalOpen(true);
-  }, [rules.courtName, teams, state, ttsSettings, activeMatchId]);
+  }, [ensureAudioAndKeepAlive, rules.courtName, teams, state, ttsSettings, activeMatchId]);
 
   // Core Scoring Callback
   const handleScore = useCallback((scoringTeam: 'team1' | 'team2') => {
-    ttsService.unlockAudioContext();
+    ensureAudioAndKeepAlive();
 
     if (state.isPaused) {
       ttsService.speak('Partido en pausa. Reanuda para continuar.', ttsSettings);
       return;
     }
 
-    // Debounce guard (450ms) prevents burst/duplicate events from smartwatches, hardware remotes, or double-clicks
     const now = Date.now();
     if (now - lastScoreTimeRef.current < 450) {
       return;
     }
     lastScoreTimeRef.current = now;
 
-    // If resting when user taps score, clear rest and proceed with point
     if (state.isResting) {
       handleSkipRest();
     }
@@ -547,11 +621,11 @@ export function App() {
 
       return result.nextState;
     });
-  }, [state.isPaused, state.isResting, handleSkipRest, rules, teams, ttsSettings, activeMatchId]);
+  }, [ensureAudioAndKeepAlive, state.isPaused, state.isResting, handleSkipRest, rules, teams, ttsSettings, activeMatchId]);
 
   // Undo Callback
   const handleUndo = useCallback(() => {
-    ttsService.unlockAudioContext();
+    ensureAudioAndKeepAlive();
     if (history.length === 0) {
       ttsService.speak('Marcador en cero iguales. Sin puntos para deshacer.', ttsSettings);
       return;
@@ -565,21 +639,21 @@ export function App() {
       matchSyncService.updateMatchScore(activeMatchId, lastSnapshot.state);
     }
 
-    const undoMsg = 'Punto deshecho. Marcador corregido.';
-    ttsService.speak(undoMsg, ttsSettings);
-  }, [history, ttsSettings, activeMatchId]);
+    ttsService.speak('Punto deshecho. Marcador corregido.', ttsSettings);
+  }, [ensureAudioAndKeepAlive, history, ttsSettings, activeMatchId]);
 
   // Repeat Score Announcement
   const handleRepeatAnnouncement = useCallback(() => {
-    ttsService.unlockAudioContext();
+    ensureAudioAndKeepAlive();
     const curSet = state.sets[state.currentSetIndex] || { team1: 0, team2: 0 };
-    const scoreText = state.lastEventAnnouncement || 
+    const scoreText = state.lastEventAnnouncement ||
       `Marcador actual: ${teams.team1.name} ${state.currentGame.team1}, ${teams.team2.name} ${state.currentGame.team2}. Games: ${curSet.team1} a ${curSet.team2}.`;
     ttsService.speak(scoreText, ttsSettings);
-  }, [state, teams, ttsSettings]);
+  }, [ensureAudioAndKeepAlive, state, teams, ttsSettings]);
 
-  // Connect Smartwatch Commands
+  // Connect Smartwatch Commands (only when ENABLE_SMARTWATCH is true)
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_SMARTWATCH) return;
     const unsubscribe = smartwatchService.subscribeCommand(cmd => {
       if (state.isResting) {
         handleSkipRest();
@@ -603,8 +677,9 @@ export function App() {
     return () => unsubscribe();
   }, [state.isResting, state.isPaused, handleScore, handleUndo, handleRepeatAnnouncement, handleSkipRest, handleTogglePause]);
 
-  // Hardware Bluetooth Keyboard & Shutter Remote Listeners
+  // Hardware Bluetooth Keyboard & Shutter Remote Listeners (only when calibration enabled)
   useEffect(() => {
+    if (!FEATURE_FLAGS.ENABLE_BLUETOOTH_CALIBRATION) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       const activeElement = document.activeElement;
       if (activeElement && (activeElement.tagName === 'INPUT' || activeElement.tagName === 'SELECT' || activeElement.tagName === 'TEXTAREA')) {
@@ -643,8 +718,9 @@ export function App() {
     }
   };
 
-  // Toggle Smartwatch Background Audio Mode
+  // Toggle Smartwatch Background Audio Mode (guarded by ENABLE_SMARTWATCH)
   const handleToggleSmartwatch = async () => {
+    if (!FEATURE_FLAGS.ENABLE_SMARTWATCH) return;
     ttsService.unlockAudioContext();
     const active = await smartwatchService.toggle();
     if (active) {
@@ -654,7 +730,7 @@ export function App() {
     }
   };
 
-  // Flow Step 1: User logs in or registers
+  // Flow Step 1: User logs in or registers (only when Auth enabled)
   const handleUserAuthenticated = (user: UserSession) => {
     setCurrentUser(user);
     if (!hashMatchId) {
@@ -662,40 +738,80 @@ export function App() {
     }
   };
 
-  // Flow Step 2: Host confirms match parameters and goes to QR Lobby
-  const handleProceedToLobby = () => {
+  // Ensure a host match ID exists and proceed to QR Lobby
+  const ensureActiveMatchId = useCallback((): string => {
     let mId = hostCreatedMatchId;
     if (!mId) {
-      mId = 'PADEL-' + Math.random().toString(36).substring(2, 7).toUpperCase();
+      mId = generateMatchId();
       setHostCreatedMatchId(mId);
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.setItem('padel_created_match_id', mId);
       }
     }
+    return mId;
+  }, [hostCreatedMatchId]);
+
+  const handleProceedToLobby = (customRules?: MatchRules, customTeams?: { team1: Team; team2: Team }) => {
+    const mId = ensureActiveMatchId();
+    const nextRules = customRules || rules;
+    const nextTeams = customTeams || teams;
+    if (customRules) setRules(customRules);
+    if (customTeams) setTeams(customTeams);
+    ensureHostMatchRoom(mId, nextRules, nextTeams, state, 'lobby');
     setCurrentView('lobby_qr');
   };
 
-  // Flow Step 3: All 4 players confirmed in Lobby, setup pairs and go to 2D court alignment
-  const handleConfirmLobbyPlayers = (selectedPlayers: [CommunityPlayer, CommunityPlayer, CommunityPlayer, CommunityPlayer]) => {
-    const [p1, p2, p3, p4] = selectedPlayers;
+  // Launch Live Scoreboard (from Quick Start, Setup Express, or Lobby QR)
+  const launchLiveScoreboard = useCallback((nextRules: MatchRules, nextTeams: { team1: Team; team2: Team }) => {
+    const mId = ensureActiveMatchId();
+    const initialState = createInitialMatchState(nextRules);
+    setRules(nextRules);
+    setTeams(nextTeams);
+    setState(initialState);
+    setHistory([]);
+    setMatchElapsedSeconds(0);
+    setIsVictoryModalOpen(false);
+    setCurrentView('scoreboard');
 
-    const newTeams: { team1: Team; team2: Team } = {
+    ensureAudioAndKeepAlive();
+    wakeLockService.requestLock().catch(() => {});
+
+    if (FEATURE_FLAGS.ENABLE_SUBSCRIPTIONS && currentUser) {
+      import('./services/authService').then(({ authService }) => {
+        authService.incrementHostedMatches(currentUser);
+      });
+    }
+
+    ensureHostMatchRoom(mId, nextRules, nextTeams, initialState, 'scoreboard');
+    ttsService.speak(`Inicia el partido. ${nextTeams.team1.name} contra ${nextTeams.team2.name}. ¡A jugar!`, ttsSettings);
+  }, [ensureActiveMatchId, ensureAudioAndKeepAlive, currentUser, ensureHostMatchRoom, ttsSettings]);
+
+  // Helper to map 4 CommunityPlayers into Team pair structure
+  const mapPlayersToTeams = (selectedPlayers: [CommunityPlayer, CommunityPlayer, CommunityPlayer, CommunityPlayer]): { team1: Team; team2: Team } => {
+    const [p1, p2, p3, p4] = selectedPlayers;
+    const isRealT1 = p2.id !== 'p2' && p2.name !== 'Jugador 2';
+    const isRealT2 = (p3.id !== 'p3' && p3.name !== 'Jugador 3') || (p4.id !== 'p4' && p4.name !== 'Jugador 4');
+    return {
       team1: {
         id: 'team1',
-        name: `${p1.name.split(' ')[0]} / ${p2.name.split(' ')[0]}`,
+        name: isRealT1 ? `${p1.name.split(' ')[0]} / ${p2.name.split(' ')[0]}` : teams.team1.name,
         color: '#00e676',
         player1: { id: p1.id, name: p1.name, position: 'drive', elo: p1.elo, category: p1.category },
         player2: { id: p2.id, name: p2.name, position: 'reves', elo: p2.elo, category: p2.category }
       },
       team2: {
         id: 'team2',
-        name: `${p3.name.split(' ')[0]} / ${p4.name.split(' ')[0]}`,
+        name: isRealT2 ? `${p3.name.split(' ')[0]} / ${p4.name.split(' ')[0]}` : teams.team2.name,
         color: '#00b0ff',
         player1: { id: p3.id, name: p3.name, position: 'drive', elo: p3.elo, category: p3.category },
         player2: { id: p4.id, name: p4.name, position: 'reves', elo: p4.elo, category: p4.category }
       }
     };
+  };
 
+  // Flow Step 3 (Optional): 4 players confirmed in Lobby -> 2D court alignment
+  const handleConfirmLobbyPlayers = (selectedPlayers: [CommunityPlayer, CommunityPlayer, CommunityPlayer, CommunityPlayer]) => {
+    const newTeams = mapPlayersToTeams(selectedPlayers);
     setTeams(newTeams);
     if (activeMatchId) {
       matchSyncService.updateMatchStatus(activeMatchId, 'court_enrollment', newTeams);
@@ -705,29 +821,12 @@ export function App() {
 
   // Flow Step 4: Court alignment confirmed -> Start live match!
   const handleStartMatchFromCourt = () => {
-    const initialState = createInitialMatchState(rules);
-    setState(initialState);
-    setHistory([]);
-    setMatchElapsedSeconds(0);
-    setIsVictoryModalOpen(false);
-    setCurrentView('scoreboard');
-
-    // Count this match for the host courtesy/subscription tracking
-    if (currentUser) {
-      authService.incrementHostedMatches(currentUser);
-    }
-
-    if (activeMatchId) {
-      matchSyncService.updateMatchStatus(activeMatchId, 'scoreboard', teams);
-      matchSyncService.updateMatchScore(activeMatchId, initialState);
-    }
-
-    const startMsg = `Alineación confirmada. Inicia el partido. ${teams.team1.name} contra ${teams.team2.name}. ¡A jugar!`;
-    ttsService.speak(startMsg, ttsSettings);
+    launchLiveScoreboard(rules, teams);
   };
 
   // Rematch Handler
   const handleRematch = () => {
+    ensureAudioAndKeepAlive();
     const rematchState = createInitialMatchState(rules);
     setState(rematchState);
     setHistory([]);
@@ -740,6 +839,7 @@ export function App() {
 
   // Reset Score to 0-0
   const handleResetMatch = () => {
+    ensureAudioAndKeepAlive();
     const resetState = createInitialMatchState(rules);
     setState(resetState);
     setHistory([]);
@@ -749,94 +849,111 @@ export function App() {
     ttsService.speak('Marcador reiniciado a cero iguales.', ttsSettings);
   };
 
-  // Log out
+  // Log out (only relevant when auth enabled)
   const handleLogout = () => {
-    authService.logout();
-    setCurrentUser(null);
-    setCurrentView('auth');
+    import('./services/authService').then(({ authService }) => {
+      authService.logout();
+      setCurrentUser(null);
+      setCurrentView(FEATURE_FLAGS.ENABLE_AUTH_REQUIRED ? 'auth' : 'host_dashboard');
+    });
   };
+
+  const hasMatchProgress =
+    !state.isMatchOver &&
+    (history.length > 0 ||
+      state.currentGame.team1 !== '0' ||
+      state.currentGame.team2 !== '0' ||
+      state.sets[0].team1 > 0 ||
+      state.sets[0].team2 > 0);
 
   return (
     <div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }}>
-      {/* FLOW 1: Auth Screen (Login / Register) */}
-      {currentView === 'auth' && (
-        <AuthScreen onAuthenticated={handleUserAuthenticated} />
+      {/* FLOW 1: Auth Screen (only if ENABLE_AUTH_REQUIRED is true) */}
+      {currentView === 'auth' && FEATURE_FLAGS.ENABLE_AUTH_REQUIRED && (
+        <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+          <AuthScreen onAuthenticated={handleUserAuthenticated} />
+        </Suspense>
       )}
 
-      {/* FLOW 2: Host Dashboard (Profile, Metrics, Match Setup) */}
-      {currentView === 'host_dashboard' && currentUser && (
-        <HostDashboardView
-          user={currentUser}
-          rules={rules}
-          onUpdateRules={setRules}
-          onProceedToLobby={handleProceedToLobby}
-          onOpenCommunity={() => setCurrentView('community')}
-          onOpenBluetoothModal={() => setIsBluetoothModalOpen(true)}
-          onOpenNotifications={() => setIsNotificationsModalOpen(true)}
-          onOpenSubscriptionModal={() => setIsSubscriptionModalOpen(true)}
-          onNavigateToGroups={() => setCurrentView('groups')}
-          onStartMatch={() => setIsSetupModalOpen(true)}
-          onLaunchScheduledMatch={(scheduledMatch: ScheduledMatch) => {
-            const confirmedSlots = scheduledMatch.slots.filter(s => s.status === 'confirmed');
-            const s1 = confirmedSlots[0];
-            const s2 = confirmedSlots[1];
-            const s3 = confirmedSlots[2];
-            const s4 = confirmedSlots[3];
+      {/* FLOW 2: Instant Quick Match Home (MVP Default) OR Full Host Dashboard (if ENABLE_SOCIAL) */}
+      {(currentView === 'host_dashboard' || (currentView === 'auth' && !FEATURE_FLAGS.ENABLE_AUTH_REQUIRED)) && (
+        FEATURE_FLAGS.ENABLE_SOCIAL && currentUser ? (
+          <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+            <HostDashboardView
+              user={currentUser}
+              rules={rules}
+              onUpdateRules={setRules}
+              onProceedToLobby={() => handleProceedToLobby()}
+              onOpenCommunity={() => setCurrentView('community')}
+              onOpenBluetoothModal={() => setIsBluetoothModalOpen(true)}
+              onOpenNotifications={() => setIsNotificationsModalOpen(true)}
+              onOpenSubscriptionModal={() => setIsSubscriptionModalOpen(true)}
+              onNavigateToGroups={() => setCurrentView('groups')}
+              onStartMatch={() => setIsSetupModalOpen(true)}
+              onLaunchScheduledMatch={(scheduledMatch: ScheduledMatch) => {
+                const confirmedSlots = scheduledMatch.slots.filter(s => s.status === 'confirmed');
+                const s1 = confirmedSlots[0];
+                const s2 = confirmedSlots[1];
+                const s3 = confirmedSlots[2];
+                const s4 = confirmedSlots[3];
 
-            setTeams({
-              team1: {
-                id: 'team1',
-                name: `${s1?.name?.split(' ')[0] || 'J1'} & ${s2?.name?.split(' ')[0] || 'J2'}`,
-                color: 'var(--team1-primary)',
-                player1: {
-                  id: s1?.playerId || 'p1',
-                  name: s1?.name || 'Jugador 1',
-                  avatar: s1?.avatar,
-                  position: 'drive'
-                },
-                player2: {
-                  id: s2?.playerId || 'p2',
-                  name: s2?.name || 'Jugador 2',
-                  avatar: s2?.avatar,
-                  position: 'reves'
-                }
-              },
-              team2: {
-                id: 'team2',
-                name: `${s3?.name?.split(' ')[0] || 'J3'} & ${s4?.name?.split(' ')[0] || 'J4'}`,
-                color: 'var(--team2-primary)',
-                player1: {
-                  id: s3?.playerId || 'p3',
-                  name: s3?.name || 'Jugador 3',
-                  avatar: s3?.avatar,
-                  position: 'drive'
-                },
-                player2: {
-                  id: s4?.playerId || 'p4',
-                  name: s4?.name || 'Jugador 4',
-                  avatar: s4?.avatar,
-                  position: 'reves'
-                }
+                setTeams({
+                  team1: {
+                    id: 'team1',
+                    name: `${s1?.name?.split(' ')[0] || 'J1'} & ${s2?.name?.split(' ')[0] || 'J2'}`,
+                    color: 'var(--team1-primary)',
+                    player1: { id: s1?.playerId || 'p1', name: s1?.name || 'Jugador 1', avatar: s1?.avatar, position: 'drive' },
+                    player2: { id: s2?.playerId || 'p2', name: s2?.name || 'Jugador 2', avatar: s2?.avatar, position: 'reves' }
+                  },
+                  team2: {
+                    id: 'team2',
+                    name: `${s3?.name?.split(' ')[0] || 'J3'} & ${s4?.name?.split(' ')[0] || 'J4'}`,
+                    color: 'var(--team2-primary)',
+                    player1: { id: s3?.playerId || 'p3', name: s3?.name || 'Jugador 3', avatar: s3?.avatar, position: 'drive' },
+                    player2: { id: s4?.playerId || 'p4', name: s4?.name || 'Jugador 4', avatar: s4?.avatar, position: 'reves' }
+                  }
+                });
+
+                const fullCourtName = `${scheduledMatch.clubName}${scheduledMatch.courtName ? ' • ' + scheduledMatch.courtName : ''}`;
+                setRules(prev => ({ ...prev, courtName: fullCourtName }));
+                import('./services/scheduleService').then(({ scheduleService }) => {
+                  scheduleService.markInProgress(scheduledMatch.id, activeMatchId);
+                });
+                setIsSetupModalOpen(true);
+              }}
+              onOpenProfile={() => setCurrentView('user_profile')}
+              onOpenAdmin={() => setCurrentView('admin')}
+              onLogout={handleLogout}
+            />
+          </Suspense>
+        ) : (
+          <QuickMatchHomeView
+            activeMatchId={activeMatchId}
+            rules={rules}
+            teams={teams}
+            scoreState={state}
+            hasActiveMatch={hasMatchProgress}
+            onOpenSetup={() => setIsSetupModalOpen(true)}
+            onQuickStartInstant={() => launchLiveScoreboard(rules, teams)}
+            onResumeMatch={() => setCurrentView('scoreboard')}
+            onOpenLobbyQr={() => handleProceedToLobby()}
+            onOpenCourtTv={() => {
+              const mId = ensureActiveMatchId();
+              ensureHostMatchRoom(mId, rules, teams, state, 'scoreboard');
+              setCurrentView('court_tv');
+            }}
+            onOpenAudioModal={() => setIsAudioModalOpen(true)}
+            onJoinByCode={(code) => {
+              if (typeof window !== 'undefined') {
+                window.location.hash = `#match=${encodeURIComponent(code)}`;
               }
-            });
-
-            const fullCourtName = `${scheduledMatch.clubName}${scheduledMatch.courtName ? ' • ' + scheduledMatch.courtName : ''}`;
-            setRules(prev => ({
-              ...prev,
-              courtName: fullCourtName
-            }));
-
-            scheduleService.markInProgress(scheduledMatch.id, activeMatchId);
-            setIsSetupModalOpen(true);
-          }}
-          onOpenProfile={() => setCurrentView('user_profile')}
-          onOpenAdmin={() => setCurrentView('admin')}
-          onLogout={handleLogout}
-        />
+            }}
+          />
+        )
       )}
 
-      {/* FLOW 2.1: Groups Module (Convocatorias & Múltiplos de 4) */}
-      {currentView === 'groups' && currentUser && (
+      {/* FLOW 2.1: Groups Module (only when ENABLE_GROUPS) */}
+      {FEATURE_FLAGS.ENABLE_GROUPS && currentView === 'groups' && currentUser && (
         <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
           <GroupsView
             currentUser={currentUser}
@@ -876,14 +993,17 @@ export function App() {
         </Suspense>
       )}
 
-      {/* FLOW 3: Real-Time Court QR Lobby (4 Player Slots) */}
+      {/* FLOW 3: Real-Time Court QR Lobby (QRCodeSVG local, zero auth required) */}
       {currentView === 'lobby_qr' && (
         <MatchLobbyQrView
           rules={rules}
+          teams={teams}
           hostUser={currentUser || {
             id: 'guest',
-            name: 'Anfitrión',
-            email: 'host@padel.cl',
+            name: teams.team1.player1.name && teams.team1.player1.name !== 'Jugador 1'
+              ? teams.team1.player1.name
+              : 'Anfitrión',
+            email: 'host@padelmatch.web.app',
             category: '4ta',
             favoritePosition: 'drive',
             elo: 1200,
@@ -891,23 +1011,33 @@ export function App() {
           }}
           matchId={activeMatchId}
           onConfirmPlayers={handleConfirmLobbyPlayers}
-          onBackToDashboard={() => setCurrentView(currentUser ? 'host_dashboard' : 'auth')}
+          onStartDirectScoreboard={(selectedPlayers) => {
+            const newTeams = mapPlayersToTeams(selectedPlayers);
+            launchLiveScoreboard(rules, newTeams);
+          }}
+          onOpenTvMode={() => {
+            ensureHostMatchRoom(activeMatchId, rules, teams, state, 'scoreboard');
+            setCurrentView('court_tv');
+          }}
+          onBackToDashboard={() => setCurrentView('host_dashboard')}
         />
       )}
 
-      {/* FLOW 4: 2D Court Alignment & Partner Assignment */}
+      {/* FLOW 4: 2D Court Alignment & Partner Assignment (Optional) */}
       {currentView === 'court_enrollment' && (
-        <CourtEnrollmentView
-          teams={teams}
-          onUpdateTeams={(newTeams) => {
-            setTeams(newTeams);
-            if (activeMatchId) {
-              matchSyncService.updateMatchStatus(activeMatchId, 'court_enrollment', newTeams);
-            }
-          }}
-          onProceedToScoreboard={handleStartMatchFromCourt}
-          courtName={rules.courtName || 'Pista Central'}
-        />
+        <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
+          <CourtEnrollmentView
+            teams={teams}
+            onUpdateTeams={(newTeams) => {
+              setTeams(newTeams);
+              if (activeMatchId) {
+                matchSyncService.updateMatchStatus(activeMatchId, 'court_enrollment', newTeams);
+              }
+            }}
+            onProceedToScoreboard={handleStartMatchFromCourt}
+            courtName={rules.courtName || 'Pista Central'}
+          />
+        </Suspense>
       )}
 
       {/* FLOW 5: Mobile-First In-Court Live Scoreboard */}
@@ -922,7 +1052,11 @@ export function App() {
           onOpenBluetoothModal={() => setIsBluetoothModalOpen(true)}
           onOpenAudioModal={() => setIsAudioModalOpen(true)}
           onOpenSetupModal={() => setIsSetupModalOpen(true)}
-          onOpenQrModal={() => setIsQrModalOpen(true)}
+          onOpenQrModal={() => {
+            const mId = ensureActiveMatchId();
+            ensureHostMatchRoom(mId, rules, teams, state, 'scoreboard');
+            setIsQrModalOpen(true);
+          }}
           onNavigateToView={setCurrentView}
           isAudioSpeaking={isAudioSpeaking}
           isFullscreen={isFullscreen}
@@ -933,7 +1067,7 @@ export function App() {
             if (!isHost && typeof window !== 'undefined') {
               window.location.hash = '';
             }
-            setCurrentView(currentUser ? 'host_dashboard' : 'auth');
+            setCurrentView('host_dashboard');
           }}
           onLogout={handleLogout}
           isSmartwatchActive={isSmartwatchActive}
@@ -946,7 +1080,7 @@ export function App() {
         />
       )}
 
-      {/* FLOW 6: Participant Join View for QR Scans */}
+      {/* FLOW 6: Participant Join View for QR Scans (#match=) */}
       {currentView === 'participant_join' && (
         syncedRoom ? (
           <MatchParticipantJoinView
@@ -958,7 +1092,8 @@ export function App() {
               if (typeof window !== 'undefined') {
                 window.location.hash = '';
               }
-              setCurrentView(currentUser ? 'host_dashboard' : 'auth');
+              setHashMatchId(null);
+              setCurrentView('host_dashboard');
             }}
           />
         ) : (
@@ -969,7 +1104,7 @@ export function App() {
             alignItems: 'center',
             justifyContent: 'center',
             background: 'var(--bg-deep)',
-            color: '#fff',
+            color: 'var(--text-main)',
             padding: '24px',
             textAlign: 'center'
           }}>
@@ -992,7 +1127,8 @@ export function App() {
                 <button
                   onClick={() => {
                     if (typeof window !== 'undefined') window.location.hash = '';
-                    setCurrentView(currentUser ? 'host_dashboard' : 'auth');
+                    setHashMatchId(null);
+                    setCurrentView('host_dashboard');
                   }}
                   className="btn btn-primary"
                   style={{ padding: '10px 20px', borderRadius: '10px' }}
@@ -1005,8 +1141,8 @@ export function App() {
         )
       )}
 
-      {/* VIEW: Community Leaderboard & ELO Rankings */}
-      {currentView === 'community' && (
+      {/* VIEW: Community Leaderboard & ELO Rankings (only when ENABLE_COMMUNITY_ELO) */}
+      {FEATURE_FLAGS.ENABLE_COMMUNITY_ELO && currentView === 'community' && (
         <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
           <CommunityDashboard
             currentUser={currentUser}
@@ -1015,8 +1151,8 @@ export function App() {
         </Suspense>
       )}
 
-      {/* VIEW: User Profile & Athlete Technical Sheet */}
-      {currentView === 'user_profile' && currentUser && (
+      {/* VIEW: User Profile (only when ENABLE_USER_PROFILE) */}
+      {FEATURE_FLAGS.ENABLE_USER_PROFILE && currentView === 'user_profile' && currentUser && (
         <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
           <UserProfileView
             currentUser={currentUser}
@@ -1027,8 +1163,8 @@ export function App() {
         </Suspense>
       )}
 
-      {/* VIEW: Admin Central Control Panel (Authorised Founder Only) */}
-      {currentView === 'admin' && (
+      {/* VIEW: Admin Central Control Panel (only when ENABLE_ADMIN) */}
+      {FEATURE_FLAGS.ENABLE_ADMIN && currentView === 'admin' && (
         <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
           <AdminDashboardView
             currentUser={currentUser}
@@ -1038,26 +1174,30 @@ export function App() {
         </Suspense>
       )}
 
-      {/* VIEW: Giant Court TV Display (B2B Club Mode) */}
-      {currentView === 'court_tv' && (
+      {/* VIEW: Giant Court TV Display (#tv=) */}
+      {FEATURE_FLAGS.COURT_TV_MODE && currentView === 'court_tv' && (
         <Suspense fallback={<div style={{ minHeight: '100dvh', background: 'var(--bg-deep)' }} />}>
           <CourtTvDisplay
             state={state}
             teams={teams}
             rules={rules}
             elapsedSeconds={matchElapsedSeconds}
-            onExitTvMode={() => setCurrentView('scoreboard')}
+            onExitTvMode={() => setCurrentView(hasMatchProgress ? 'scoreboard' : 'host_dashboard')}
           />
         </Suspense>
       )}
 
-      {/* Hardware Bluetooth Shutter & Ring Remote Calibration Modal */}
-      <BluetoothCalibrationModal
-        isOpen={isBluetoothModalOpen}
-        onClose={() => setIsBluetoothModalOpen(false)}
-        currentMapping={keyMapping}
-        onUpdateMapping={setKeyMapping}
-      />
+      {/* Hardware Bluetooth Shutter & Ring Remote Calibration Modal (only when enabled) */}
+      {FEATURE_FLAGS.ENABLE_BLUETOOTH_CALIBRATION && isBluetoothModalOpen && (
+        <Suspense fallback={null}>
+          <BluetoothCalibrationModal
+            isOpen={isBluetoothModalOpen}
+            onClose={() => setIsBluetoothModalOpen(false)}
+            currentMapping={keyMapping}
+            onUpdateMapping={() => {}}
+          />
+        </Suspense>
+      )}
 
       {/* Audio / Voice TTS Settings Modal */}
       <AudioSettingsModal
@@ -1067,29 +1207,18 @@ export function App() {
         onUpdateSettings={setTtsSettings}
       />
 
-      {/* Match Setup & Rules Configuration Modal */}
+      {/* Match Setup & Rules Configuration Modal (Setup Express) */}
       <MatchSetupModal
         isOpen={isSetupModalOpen}
         onClose={() => setIsSetupModalOpen(false)}
         currentUser={currentUser}
         rules={rules}
         teams={teams}
-        onStartMatch={(newRules, newTeams) => {
-          setRules(newRules);
-          setTeams(newTeams);
-          const newInit = createInitialMatchState(newRules);
-          setState(newInit);
-          setHistory([]);
-          setIsSetupModalOpen(false);
-          if (activeMatchId) {
-            matchSyncService.updateMatchStatus(activeMatchId, 'scoreboard', newTeams);
-            matchSyncService.updateMatchScore(activeMatchId, newInit);
-          }
-          setCurrentView('scoreboard');
-        }}
+        onProceedToLobby={(newRules, newTeams) => handleProceedToLobby(newRules, newTeams)}
+        onStartMatch={(newRules, newTeams) => launchLiveScoreboard(newRules, newTeams)}
       />
 
-      {/* QR Code Share Modal */}
+      {/* QR Code Share Modal (#match= and #tv=) */}
       <QrShareModal
         isOpen={isQrModalOpen}
         onClose={() => setIsQrModalOpen(false)}
@@ -1097,6 +1226,11 @@ export function App() {
         courtName={rules.courtName || 'Pista Central'}
         team1Name={teams.team1.name}
         team2Name={teams.team2.name}
+        onOpenTvMode={() => {
+          const mId = ensureActiveMatchId();
+          ensureHostMatchRoom(mId, rules, teams, state, 'scoreboard');
+          setCurrentView('court_tv');
+        }}
       />
 
       {/* Finish Match Early / Incomplete Match Modal */}
@@ -1108,31 +1242,41 @@ export function App() {
         onConfirmFinish={handleConfirmEarlyFinish}
       />
 
-      {/* Match Victory, Confetti & ELO Ratings Modal */}
-      <MatchVictoryModal
-        isOpen={isVictoryModalOpen}
-        state={state}
-        teams={teams}
-        rules={rules}
-        matchElapsedSeconds={matchElapsedSeconds}
-        onRematch={handleRematch}
-        onNewMatch={() => {
-          setIsVictoryModalOpen(false);
-          setCurrentView('host_dashboard');
-        }}
-      />
+      {/* Match Victory, Confetti & Share Card Modal */}
+      {isVictoryModalOpen && (
+        <Suspense fallback={null}>
+          <MatchVictoryModal
+            isOpen={isVictoryModalOpen}
+            state={state}
+            teams={teams}
+            rules={rules}
+            matchElapsedSeconds={matchElapsedSeconds}
+            onRematch={handleRematch}
+            onNewMatch={() => {
+              setIsVictoryModalOpen(false);
+              setCurrentView('host_dashboard');
+            }}
+          />
+        </Suspense>
+      )}
 
-      {/* Notifications & Open Matches ("Falta 1") Center */}
-      <NotificationsModal
-        isOpen={isNotificationsModalOpen}
-        onClose={() => setIsNotificationsModalOpen(false)}
-      />
+      {/* Notifications Modal (only when ENABLE_NOTIFICATIONS) */}
+      {FEATURE_FLAGS.ENABLE_NOTIFICATIONS && isNotificationsModalOpen && (
+        <Suspense fallback={null}>
+          <NotificationsModal
+            isOpen={isNotificationsModalOpen}
+            onClose={() => setIsNotificationsModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      {/* Automatic Guided PWA Installation Prompt (Android 1-Click & iOS Visual Guide) */}
-      <InstallPwaPrompt />
+      {/* Automatic Guided PWA Installation Prompt (hidden during live Scoreboard & Court TV) */}
+      {currentView !== 'scoreboard' && currentView !== 'court_tv' && (
+        <InstallPwaPrompt />
+      )}
 
-      {/* Persistent Floating Live Match Widget (allows browsing dashboard during breaks and jumping right back to court) */}
-      {!state.isMatchOver && (history.length > 0 || state.currentGame.team1 !== '0' || state.currentGame.team2 !== '0' || state.sets[0].team1 > 0 || state.sets[0].team2 > 0) && 
+      {/* Persistent Floating Live Match Widget */}
+      {hasMatchProgress &&
        currentView !== 'scoreboard' && currentView !== 'court_tv' && currentView !== 'auth' && (
         <FloatingActiveMatchWidget
           state={state}
@@ -1142,13 +1286,13 @@ export function App() {
         />
       )}
 
-      {/* Mobile-First Bottom Navigation Bar with Central Hero Button for IN-COURT MATCH */}
+      {/* Mobile-First Bottom Navigation Bar (3 core MVP actions) */}
       <BottomNavBar
         currentView={currentView}
         onNavigate={setCurrentView}
         onOpenMenu={() => setIsGlobalDrawerOpen(true)}
         onQuickStartMatch={() => {
-          if (state.currentGame.team1 !== '0' || state.currentGame.team2 !== '0' || state.sets[0].team1 > 0 || state.sets[0].team2 > 0) {
+          if (hasMatchProgress) {
             setCurrentView('scoreboard');
           } else {
             setIsSetupModalOpen(true);
@@ -1166,7 +1310,11 @@ export function App() {
         onOpenBluetoothModal={() => setIsBluetoothModalOpen(true)}
         onOpenAudioModal={() => setIsAudioModalOpen(true)}
         onOpenCourtAlignment={() => setCurrentView('court_enrollment')}
-        onOpenTvMode={() => setCurrentView('court_tv')}
+        onOpenTvMode={() => {
+          const mId = ensureActiveMatchId();
+          ensureHostMatchRoom(mId, rules, teams, state, 'scoreboard');
+          setCurrentView('court_tv');
+        }}
         onOpenCommunity={() => setCurrentView('community')}
         onOpenProfile={() => setCurrentView('user_profile')}
         onOpenAdmin={() => setCurrentView('admin')}
@@ -1176,7 +1324,11 @@ export function App() {
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
         onOpenSetupModal={() => setIsSetupModalOpen(true)}
-        onOpenQrModal={() => setIsQrModalOpen(true)}
+        onOpenQrModal={() => {
+          const mId = ensureActiveMatchId();
+          ensureHostMatchRoom(mId, rules, teams, state, 'scoreboard');
+          setIsQrModalOpen(true);
+        }}
         isPaused={state.isPaused}
         onTogglePause={handleTogglePause}
         onOpenFinishEarlyModal={() => setIsFinishEarlyModalOpen(true)}
@@ -1186,29 +1338,35 @@ export function App() {
         }}
       />
 
-      {/* Subscription Plans Modal */}
-      <SubscriptionPlansModal
-        isOpen={isSubscriptionModalOpen}
-        onClose={() => setIsSubscriptionModalOpen(false)}
-        currentUser={currentUser}
-      />
+      {/* Subscription Plans Modal (only when ENABLE_SUBSCRIPTIONS) */}
+      {FEATURE_FLAGS.ENABLE_SUBSCRIPTIONS && isSubscriptionModalOpen && (
+        <Suspense fallback={null}>
+          <SubscriptionPlansModal
+            isOpen={isSubscriptionModalOpen}
+            onClose={() => setIsSubscriptionModalOpen(false)}
+            currentUser={currentUser}
+          />
+        </Suspense>
+      )}
 
-      {/* Public / WhatsApp Match Invite Modal */}
-      <PublicMatchInviteModal
-        matchId={publicInviteMatchId}
-        currentUser={currentUser}
-        onClose={() => {
-          setPublicInviteMatchId(null);
-          if (typeof window !== 'undefined' && window.location.hash.includes('match-invite=')) {
-            window.location.hash = '';
-          }
-        }}
-        onMatchConfirmed={() => {
-          if (currentUser) {
-            setCurrentView('host_dashboard');
-          }
-        }}
-      />
+      {/* Public / WhatsApp Match Invite Modal (only when ENABLE_SCHEDULE) */}
+      {FEATURE_FLAGS.ENABLE_SCHEDULE && publicInviteMatchId && (
+        <Suspense fallback={null}>
+          <PublicMatchInviteModal
+            matchId={publicInviteMatchId}
+            currentUser={currentUser}
+            onClose={() => {
+              setPublicInviteMatchId(null);
+              if (typeof window !== 'undefined' && window.location.hash.includes('match-invite=')) {
+                window.location.hash = '';
+              }
+            }}
+            onMatchConfirmed={() => {
+              setCurrentView('host_dashboard');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

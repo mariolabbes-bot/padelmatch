@@ -3,7 +3,7 @@ import type { Team, MatchScoreState, MatchRules } from '../types/padel';
 import { generateMatchCardCanvas } from '../utils/generateMatchCardCanvas';
 import { QRCodeSVG, QRCodeCanvas } from 'qrcode.react';
 import { authService } from '../services/authService';
-import { partnerService } from '../services/partnerService';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 import { 
   X, 
   Share2, 
@@ -34,9 +34,8 @@ export const MatchShareCardModal: React.FC<Props> = ({
   rules,
   matchDurationSeconds
 }) => {
-  const currentUser = authService.getCurrentUser();
-  const partners = currentUser ? partnerService.getPartners(currentUser) : [];
-  const partnerIds = new Set(partners.map(p => p.id));
+  const currentUser = FEATURE_FLAGS.ENABLE_SOCIAL ? authService.getCurrentUser() : null;
+  const partnerIds = new Set<string>();
 
   const allPlayers = [
     teams.team1.player1,

@@ -17,6 +17,8 @@
 
 import { ttsService } from './ttsService';
 import { wakeLockService } from './wakeLock';
+import { audioKeepAliveService } from './audioKeepAliveService';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 
 export interface SmartwatchState {
   isActive: boolean;
@@ -39,18 +41,18 @@ class SmartwatchService {
   // Track TTS speaking state to safely distinguish deliberate user [⏸] Pause clicks from OS audio ducking
   private isTTSSpeaking: boolean = false;
 
-  // Watchdog & Web Audio keep-alive to prevent Bluetooth A2DP/AVRCP standby on the court
+  // Watchdog to prevent iOS audio session standby when Smartwatch remote is active
   private watchdogTimer: any = null;
-  private audioCtx: AudioContext | null = null;
-  private keepAliveOsc: OscillatorNode | null = null;
 
   // 5-second PCM 8kHz mono silent WAV base64 fallback
   private readonly FALLBACK_SILENT_WAV = 
     'data:audio/wav;base64,UklGRiRxAgBXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQBxAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
 
   constructor() {
-    this.initAudioElement();
-    this.setupTTSSync();
+    if (FEATURE_FLAGS.ENABLE_SMARTWATCH) {
+      this.initAudioElement();
+      this.setupTTSSync();
+    }
   }
 
   private setupTTSSync() {
@@ -74,10 +76,8 @@ class SmartwatchService {
   }
 
   private ensureAudioAlive() {
-    if (!this.isActive) return;
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume().catch(() => {});
-    }
+    if (!FEATURE_FLAGS.ENABLE_SMARTWATCH || !this.isActive) return;
+    audioKeepAliveService.ensureAlive();
     if (this.audioElement && this.audioElement.paused && !this.isTTSSpeaking) {
       this.audioElement.play().catch(() => {});
     }
@@ -85,36 +85,9 @@ class SmartwatchService {
   }
 
   private startKeepAliveEngine() {
-    // 1. Start Web Audio API sub-audible 30Hz carrier (gain 0.0008) so Bluetooth speakers
-    // never detect 0dB digital silence and never drop AVRCP/A2DP link into power-save standby
-    if (typeof window !== 'undefined') {
-      try {
-        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-        if (AudioContextClass) {
-          if (!this.audioCtx) {
-            this.audioCtx = new AudioContextClass();
-          }
-          if (this.audioCtx.state === 'suspended') {
-            this.audioCtx.resume().catch(() => {});
-          }
-          if (!this.keepAliveOsc && this.audioCtx) {
-            const osc = this.audioCtx.createOscillator();
-            const gain = this.audioCtx.createGain();
-            osc.type = 'sine';
-            osc.frequency.value = 30; // 30Hz sub-audible pulse
-            gain.gain.value = 0.0008; // Imperceptible to human ear, keeps Bluetooth DAC awake
-            osc.connect(gain);
-            gain.connect(this.audioCtx.destination);
-            osc.start();
-            this.keepAliveOsc = osc;
-          }
-        }
-      } catch {
-        // ignore Web Audio restrictions
-      }
-    }
+    audioKeepAliveService.startKeepAliveEngine();
 
-    // 2. Start 2.5s Watchdog timer to guarantee MediaSession & Audio never die during long rallies
+    // Start 2.5s Watchdog timer to guarantee MediaSession & Audio never die during long rallies
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.watchdogTimer = setInterval(() => {
       if (this.isActive) {
@@ -128,15 +101,7 @@ class SmartwatchService {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
-    if (this.keepAliveOsc) {
-      try {
-        this.keepAliveOsc.stop();
-        this.keepAliveOsc.disconnect();
-      } catch {
-        // ignore
-      }
-      this.keepAliveOsc = null;
-    }
+    audioKeepAliveService.stopKeepAliveEngine();
   }
 
   private initAudioElement() {
@@ -189,6 +154,9 @@ class SmartwatchService {
    * MUST be called from a user gesture (e.g. click/tap) so iOS Safari permits audio playback.
    */
   public async activate(): Promise<boolean> {
+    if (!FEATURE_FLAGS.ENABLE_SMARTWATCH) {
+      return false;
+    }
     if (!this.audioElement) {
       this.initAudioElement();
     }
@@ -274,6 +242,7 @@ class SmartwatchService {
     isPaused?: boolean;
     servingTeamName?: string;
   }) {
+    if (!FEATURE_FLAGS.ENABLE_SMARTWATCH || !this.isActive) return;
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
 
     try {

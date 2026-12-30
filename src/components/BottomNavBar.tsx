@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AppViewMode } from '../types/padel';
+import { FEATURE_FLAGS } from '../config/featureFlags';
 import { 
   Home, 
   Users, 
@@ -26,9 +27,15 @@ export const BottomNavBar: React.FC<Props> = ({
     return null;
   }
 
+  const showGroups = FEATURE_FLAGS.ENABLE_GROUPS;
+  const showCommunity = FEATURE_FLAGS.ENABLE_COMMUNITY_ELO;
+  const gridTemplateColumns = showGroups && showCommunity
+    ? '1fr 1fr auto 1fr 1fr'
+    : '1fr auto 1fr';
+
   return (
     <nav style={navContainerStyle} className="glass-panel" aria-label="Navegación principal">
-      <div style={innerNavGrid}>
+      <div style={{ ...innerNavGrid, gridTemplateColumns }}>
         {/* 1. Dashboard / Inicio */}
         <button
           type="button"
@@ -43,19 +50,21 @@ export const BottomNavBar: React.FC<Props> = ({
           <span style={labelStyle}>Inicio</span>
         </button>
 
-        {/* 2. Grupos de Pádel (Convocatorias y Múltiplos de 4) */}
-        <button
-          type="button"
-          onClick={() => onNavigate('groups')}
-          style={{
-            ...navItemStyle,
-            color: currentView === 'groups' ? 'var(--team1-primary)' : 'var(--text-muted)'
-          }}
-          aria-label="Ver Grupos y Partidos Abiertos"
-        >
-          <Users size={20} />
-          <span style={labelStyle}>Grupos</span>
-        </button>
+        {/* 2. Grupos de Pádel (solo si flag activo) */}
+        {showGroups && (
+          <button
+            type="button"
+            onClick={() => onNavigate('groups')}
+            style={{
+              ...navItemStyle,
+              color: currentView === 'groups' ? 'var(--team1-primary)' : 'var(--text-muted)'
+            }}
+            aria-label="Ver Grupos y Partidos Abiertos"
+          >
+            <Users size={20} />
+            <span style={labelStyle}>Grupos</span>
+          </button>
+        )}
 
         {/* 3. HERO CENTRAL BUTTON: JUGAR PARTIDO EN CANCHA */}
         <div style={heroButtonWrapper}>
@@ -73,21 +82,23 @@ export const BottomNavBar: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* 4. Ranking & ELO */}
-        <button
-          type="button"
-          onClick={() => onNavigate('community')}
-          style={{
-            ...navItemStyle,
-            color: currentView === 'community' ? 'var(--gold-primary)' : 'var(--text-muted)'
-          }}
-          aria-label="Ranking Oficial ELO"
-        >
-          <Trophy size={20} />
-          <span style={labelStyle}>Ranking</span>
-        </button>
+        {/* 4. Ranking & ELO (solo si flag activo) */}
+        {showCommunity && (
+          <button
+            type="button"
+            onClick={() => onNavigate('community')}
+            style={{
+              ...navItemStyle,
+              color: currentView === 'community' ? 'var(--gold-primary)' : 'var(--text-muted)'
+            }}
+            aria-label="Ranking Oficial ELO"
+          >
+            <Trophy size={20} />
+            <span style={labelStyle}>Ranking</span>
+          </button>
+        )}
 
-        {/* 5. Tercer Tiempo / Menú General */}
+        {/* 5. Menú General */}
         <button
           type="button"
           onClick={onOpenMenu}

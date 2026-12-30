@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import type { 
   MatchRules, 
   Team, 
@@ -9,9 +9,12 @@ import type {
   SuperTieBreakTarget 
 } from '../types/padel';
 import type { UserSession } from '../services/authService';
-import { partnerService } from '../services/partnerService';
-import { Settings2, X } from 'lucide-react';
-import { ClubSelectCombobox } from './ClubSelectCombobox';
+import { FEATURE_FLAGS } from '../config/featureFlags';
+import { Settings2, X, QrCode, Play } from 'lucide-react';
+
+const ClubSelectCombobox = lazy(() =>
+  import('./ClubSelectCombobox').then(m => ({ default: m.ClubSelectCombobox }))
+);
 
 interface Props {
   isOpen: boolean;
@@ -20,6 +23,7 @@ interface Props {
   rules: MatchRules;
   teams: { team1: Team; team2: Team };
   onStartMatch: (newRules: MatchRules, newTeams: { team1: Team; team2: Team }) => void;
+  onProceedToLobby?: (newRules: MatchRules, newTeams: { team1: Team; team2: Team }) => void;
 }
 
 export const MatchSetupModal: React.FC<Props> = ({
@@ -28,7 +32,8 @@ export const MatchSetupModal: React.FC<Props> = ({
   currentUser,
   rules,
   teams,
-  onStartMatch
+  onStartMatch,
+  onProceedToLobby
 }) => {
   interface AssignedPlayer {
     id: string;
@@ -39,7 +44,7 @@ export const MatchSetupModal: React.FC<Props> = ({
     category?: string;
   }
 
-  const partners = currentUser ? partnerService.getPartners(currentUser) : [];
+  const partners: Array<{ id: string; name: string; elo: number; category?: string }> = [];
 
   const [localRules, setLocalRules] = useState<MatchRules>(rules);
   const [team1Name, setTeam1Name] = useState(teams.team1.name);
@@ -170,13 +175,11 @@ export const MatchSetupModal: React.FC<Props> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
+  const buildUpdatedTeams = (): { team1: Team; team2: Team } => {
     const finalT1Name = team1Name.trim() || `${p1.name.split(' ')[0]} & ${p2.name.split(' ')[0]}`;
     const finalT2Name = team2Name.trim() || `${p3.name.split(' ')[0]} & ${p4.name.split(' ')[0]}`;
 
-    const updatedTeams = {
+    return {
       team1: {
         ...teams.team1,
         name: finalT1Name,
@@ -214,9 +217,19 @@ export const MatchSetupModal: React.FC<Props> = ({
         }
       }
     };
+  };
 
-    onStartMatch({ ...localRules, courtName }, updatedTeams);
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onStartMatch({ ...localRules, courtName: courtName.trim() || 'Pista 1' }, buildUpdatedTeams());
     onClose();
+  };
+
+  const handleGoLobby = () => {
+    if (onProceedToLobby) {
+      onProceedToLobby({ ...localRules, courtName: courtName.trim() || 'Pista 1' }, buildUpdatedTeams());
+      onClose();
+    }
   };
 
   return (
@@ -438,13 +451,15 @@ export const MatchSetupModal: React.FC<Props> = ({
           {/* Section: Teams & Roster */}
           <div style={{ marginBottom: '20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <label style={sectionTitleStyle}>Parejas y Jugadores en Pista</label>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                {partners.length} Partners disponibles para asociar
-              </span>
+              <label style={sectionTitleStyle}>Parejas en Pista (Opcional)</label>
+              {FEATURE_FLAGS.ENABLE_SOCIAL && (
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  {partners.length} Partners disponibles para asociar
+                </span>
+              )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '12px' }}>
               {/* Team 1 */}
               <div style={{ background: 'rgba(0, 230, 118, 0.05)', border: '1px solid rgba(0, 230, 118, 0.25)', borderRadius: '12px', padding: '12px' }}>
                 <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--team1-primary)', display: 'block', marginBottom: '8px' }}>
@@ -452,87 +467,53 @@ export const MatchSetupModal: React.FC<Props> = ({
                 </span>
                 <input
                   type="text"
-                  placeholder="Nombre Pareja (ej: Galán & Chingotto)"
+                  placeholder="Nombre Pareja 1"
                   value={team1Name}
                   onChange={e => setTeam1Name(e.target.value)}
                   style={inputStyle}
                 />
 
-                {/* Team 1 - Player 1 (Drive) */}
-                <div style={playerSlotBox}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <span style={slotLabel}>DRIVE (DERECHA)</span>
-                    {p1.isHost ? (
-                      <span className="badge badge-gold" style={{ fontSize: '0.62rem' }}>⭐ Anfitrión Host</span>
-                    ) : p1.isPartner ? (
-                      <span className="badge badge-team1" style={{ fontSize: '0.62rem' }}>🤝 Partner (ELO {p1.elo})</span>
-                    ) : (
-                      <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>👤 Invitado</span>
-                    )}
-                  </div>
-                  <select
-                    value={p1.isHost ? 'host' : p1.isPartner ? `partner_${p1.id}` : 'guest'}
-                    onChange={e => handleAssignPlayer(setP1, e.target.value)}
-                    style={{ ...selectStyle, padding: '6px 8px', fontSize: '0.78rem', marginBottom: '6px' }}
-                  >
-                    <option value="guest">👤 Jugador Invitado / Genérico</option>
-                    {currentUser && <option value="host">⭐ Yo ({currentUser.name})</option>}
-                    {partners.length > 0 && (
-                      <optgroup label="Mis Partners Conectados">
-                        {partners.map(part => (
-                          <option key={part.id} value={`partner_${part.id}`}>
-                            🤝 {part.name} ({part.category} Cat • ELO {part.elo})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Nombre en pista"
-                    value={p1.name}
-                    onChange={e => setP1(prev => ({ ...prev, name: e.target.value }))}
-                    style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
-                  />
-                </div>
-
-                {/* Team 1 - Player 2 (Revés) */}
-                <div style={playerSlotBox}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <span style={slotLabel}>REVÉS (IZQUIERDA)</span>
-                    {p2.isHost ? (
-                      <span className="badge badge-gold" style={{ fontSize: '0.62rem' }}>⭐ Anfitrión Host</span>
-                    ) : p2.isPartner ? (
-                      <span className="badge badge-team1" style={{ fontSize: '0.62rem' }}>🤝 Partner (ELO {p2.elo})</span>
-                    ) : (
-                      <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>👤 Invitado</span>
-                    )}
-                  </div>
-                  <select
-                    value={p2.isHost ? 'host' : p2.isPartner ? `partner_${p2.id}` : 'guest'}
-                    onChange={e => handleAssignPlayer(setP2, e.target.value)}
-                    style={{ ...selectStyle, padding: '6px 8px', fontSize: '0.78rem', marginBottom: '6px' }}
-                  >
-                    <option value="guest">👤 Jugador Invitado / Genérico</option>
-                    {currentUser && <option value="host">⭐ Yo ({currentUser.name})</option>}
-                    {partners.length > 0 && (
-                      <optgroup label="Mis Partners Conectados">
-                        {partners.map(part => (
-                          <option key={part.id} value={`partner_${part.id}`}>
-                            🤝 {part.name} ({part.category} Cat • ELO {part.elo})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Nombre en pista"
-                    value={p2.name}
-                    onChange={e => setP2(prev => ({ ...prev, name: e.target.value }))}
-                    style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
-                  />
-                </div>
+                {FEATURE_FLAGS.ENABLE_SOCIAL && (
+                  <>
+                    <div style={playerSlotBox}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <span style={slotLabel}>DRIVE (DERECHA)</span>
+                        {p1.isHost ? (
+                          <span className="badge badge-gold" style={{ fontSize: '0.62rem' }}>⭐ Anfitrión Host</span>
+                        ) : (
+                          <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>👤 Invitado</span>
+                        )}
+                      </div>
+                      <select
+                        value={p1.isHost ? 'host' : p1.isPartner ? `partner_${p1.id}` : 'guest'}
+                        onChange={e => handleAssignPlayer(setP1, e.target.value)}
+                        style={{ ...selectStyle, padding: '6px 8px', fontSize: '0.78rem', marginBottom: '6px' }}
+                      >
+                        <option value="guest">👤 Jugador Invitado / Genérico</option>
+                        {currentUser && <option value="host">⭐ Yo ({currentUser.name})</option>}
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Nombre en pista"
+                        value={p1.name}
+                        onChange={e => setP1(prev => ({ ...prev, name: e.target.value }))}
+                        style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
+                      />
+                    </div>
+                    <div style={playerSlotBox}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <span style={slotLabel}>REVÉS (IZQUIERDA)</span>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Nombre en pista"
+                        value={p2.name}
+                        onChange={e => setP2(prev => ({ ...prev, name: e.target.value }))}
+                        style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Team 2 */}
@@ -542,112 +523,73 @@ export const MatchSetupModal: React.FC<Props> = ({
                 </span>
                 <input
                   type="text"
-                  placeholder="Nombre Pareja (ej: Coello & Tapia)"
+                  placeholder="Nombre Pareja 2"
                   value={team2Name}
                   onChange={e => setTeam2Name(e.target.value)}
                   style={inputStyle}
                 />
 
-                {/* Team 2 - Player 1 (Drive) */}
-                <div style={playerSlotBox}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <span style={slotLabel}>DRIVE (DERECHA)</span>
-                    {p3.isHost ? (
-                      <span className="badge badge-gold" style={{ fontSize: '0.62rem' }}>⭐ Anfitrión Host</span>
-                    ) : p3.isPartner ? (
-                      <span className="badge badge-team1" style={{ fontSize: '0.62rem' }}>🤝 Partner (ELO {p3.elo})</span>
-                    ) : (
-                      <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>👤 Invitado</span>
-                    )}
-                  </div>
-                  <select
-                    value={p3.isHost ? 'host' : p3.isPartner ? `partner_${p3.id}` : 'guest'}
-                    onChange={e => handleAssignPlayer(setP3, e.target.value)}
-                    style={{ ...selectStyle, padding: '6px 8px', fontSize: '0.78rem', marginBottom: '6px' }}
-                  >
-                    <option value="guest">👤 Jugador Invitado / Genérico</option>
-                    {currentUser && <option value="host">⭐ Yo ({currentUser.name})</option>}
-                    {partners.length > 0 && (
-                      <optgroup label="Mis Partners Conectados">
-                        {partners.map(part => (
-                          <option key={part.id} value={`partner_${part.id}`}>
-                            🤝 {part.name} ({part.category} Cat • ELO {part.elo})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Nombre en pista"
-                    value={p3.name}
-                    onChange={e => setP3(prev => ({ ...prev, name: e.target.value }))}
-                    style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
-                  />
-                </div>
-
-                {/* Team 2 - Player 2 (Revés) */}
-                <div style={playerSlotBox}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <span style={slotLabel}>REVÉS (IZQUIERDA)</span>
-                    {p4.isHost ? (
-                      <span className="badge badge-gold" style={{ fontSize: '0.62rem' }}>⭐ Anfitrión Host</span>
-                    ) : p4.isPartner ? (
-                      <span className="badge badge-team1" style={{ fontSize: '0.62rem' }}>🤝 Partner (ELO {p4.elo})</span>
-                    ) : (
-                      <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>👤 Invitado</span>
-                    )}
-                  </div>
-                  <select
-                    value={p4.isHost ? 'host' : p4.isPartner ? `partner_${p4.id}` : 'guest'}
-                    onChange={e => handleAssignPlayer(setP4, e.target.value)}
-                    style={{ ...selectStyle, padding: '6px 8px', fontSize: '0.78rem', marginBottom: '6px' }}
-                  >
-                    <option value="guest">👤 Jugador Invitado / Genérico</option>
-                    {currentUser && <option value="host">⭐ Yo ({currentUser.name})</option>}
-                    {partners.length > 0 && (
-                      <optgroup label="Mis Partners Conectados">
-                        {partners.map(part => (
-                          <option key={part.id} value={`partner_${part.id}`}>
-                            🤝 {part.name} ({part.category} Cat • ELO {part.elo})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Nombre en pista"
-                    value={p4.name}
-                    onChange={e => setP4(prev => ({ ...prev, name: e.target.value }))}
-                    style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
-                  />
-                </div>
+                {FEATURE_FLAGS.ENABLE_SOCIAL && (
+                  <>
+                    <div style={playerSlotBox}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <span style={slotLabel}>DRIVE (DERECHA)</span>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Nombre en pista"
+                        value={p3.name}
+                        onChange={e => setP3(prev => ({ ...prev, name: e.target.value }))}
+                        style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
+                      />
+                    </div>
+                    <div style={playerSlotBox}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <span style={slotLabel}>REVÉS (IZQUIERDA)</span>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Nombre en pista"
+                        value={p4.name}
+                        onChange={e => setP4(prev => ({ ...prev, name: e.target.value }))}
+                        style={{ ...inputStyle, padding: '6px 8px', fontSize: '0.82rem' }}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
           {/* Court / Venue */}
-          <div style={{ marginBottom: '24px' }}>
-            <label style={sectionTitleStyle}>Club y Cancha del Partido</label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '10px', alignItems: 'flex-start' }}>
-              <ClubSelectCombobox
-                value={selectedClub}
-                onChange={handleClubChange}
-                placeholder="Seleccionar club de La Serena o Coquimbo..."
-              />
+          <div style={{ marginBottom: '20px' }}>
+            <label style={sectionTitleStyle}>Cancha / Club</label>
+            {FEATURE_FLAGS.ENABLE_CLUBS ? (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '10px', alignItems: 'flex-start' }}>
+                <Suspense fallback={<input type="text" readOnly value="Cargando clubes..." style={inputStyle} />}>
+                  <ClubSelectCombobox
+                    value={selectedClub}
+                    onChange={handleClubChange}
+                    placeholder="Seleccionar club..."
+                  />
+                </Suspense>
+                <input
+                  type="text"
+                  placeholder="Ej: Cancha 1"
+                  value={specificCourt}
+                  onChange={e => handleSpecificCourtChange(e.target.value)}
+                  style={{ ...inputStyle, height: '44px', boxSizing: 'border-box' }}
+                />
+              </div>
+            ) : (
               <input
                 type="text"
-                placeholder="Ej: Cancha 1"
-                value={specificCourt}
-                onChange={e => handleSpecificCourtChange(e.target.value)}
-                style={{ ...inputStyle, height: '44px', boxSizing: 'border-box' }}
-                title="Número o nombre de cancha específica"
+                placeholder="Ej: Pista 1 - Club Central"
+                value={courtName}
+                onChange={e => setCourtName(e.target.value)}
+                style={inputStyle}
               />
-            </div>
-            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '6px' }}>
-              📍 Sede asignada: <strong style={{ color: 'var(--team1-primary)' }}>{courtName || 'Pista 1'}</strong>
-            </div>
+            )}
           </div>
 
           {/* Footer */}
@@ -655,8 +597,15 @@ export const MatchSetupModal: React.FC<Props> = ({
             <button type="button" onClick={onClose} style={secondaryBtnStyle}>
               Cancelar
             </button>
+            {onProceedToLobby && (
+              <button type="button" onClick={handleGoLobby} style={lobbyBtnStyle}>
+                <QrCode size={16} />
+                <span>Ir a Sala QR</span>
+              </button>
+            )}
             <button type="submit" style={primaryBtnStyle}>
-              Iniciar Partido
+              <Play size={16} fill="currentColor" />
+              <span>Empezar Ya</span>
             </button>
           </div>
         </form>
@@ -777,7 +726,13 @@ const inputStyle: React.CSSProperties = {
 const footerStyle: React.CSSProperties = {
   display: 'flex',
   justifyContent: 'flex-end',
-  gap: '12px'
+  flexWrap: 'wrap',
+  gap: '10px',
+  paddingTop: '12px',
+  borderTop: '1px solid var(--border-subtle)',
+  position: 'sticky',
+  bottom: 0,
+  background: 'var(--bg-card)'
 };
 
 const secondaryBtnStyle: React.CSSProperties = {
@@ -791,13 +746,31 @@ const secondaryBtnStyle: React.CSSProperties = {
   cursor: 'pointer'
 };
 
+const lobbyBtnStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '6px',
+  padding: '10px 16px',
+  borderRadius: '10px',
+  background: 'rgba(0, 176, 255, 0.14)',
+  color: 'var(--team2-primary)',
+  border: '1.5px solid rgba(0, 176, 255, 0.4)',
+  fontWeight: 800,
+  fontSize: '0.9rem',
+  cursor: 'pointer'
+};
+
 const primaryBtnStyle: React.CSSProperties = {
-  padding: '10px 22px',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '6px',
+  padding: '10px 20px',
   borderRadius: '10px',
   background: 'var(--team1-gradient)',
   color: '#050c18',
   fontWeight: 800,
   fontSize: '0.9rem',
+  cursor: 'pointer',
   boxShadow: '0 4px 14px var(--team1-glow)'
 };
 

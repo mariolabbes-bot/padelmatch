@@ -1,10 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, lazy, Suspense } from 'react';
 import confetti from 'canvas-confetti';
 import type { MatchScoreState, Team, MatchRules } from '../types/padel';
 import { calculatePadelElo } from '../engine/eloEngine';
 import { MatchShareCardModal } from './MatchShareCardModal';
-import { SubscriptionPlansModal } from './SubscriptionPlansModal';
 import { authService } from '../services/authService';
+import { FEATURE_FLAGS } from '../config/featureFlags';
+
+const SubscriptionPlansModal = lazy(() =>
+  import('./SubscriptionPlansModal').then(m => ({ default: m.SubscriptionPlansModal }))
+);
 import { 
   Trophy, 
   RefreshCw, 
@@ -84,7 +88,7 @@ export const MatchVictoryModal: React.FC<Props> = ({
       `⚔️ *${teams.team2.name}* (${teams.team2.player1.name} & ${teams.team2.player2.name})\n\n` +
       `📊 *Marcador:* ${setsScoreStr}\n` +
       `${winnerText}\n\n` +
-      `📈 Revisa la ficha de jugadores, ranking ELO y estadísticas avanzadas:\n` +
+      `🎾 Marcador en vivo y Court TV gratis en:\n` +
       `https://padelmatch.web.app`;
 
     if (navigator.share) {
@@ -166,11 +170,13 @@ export const MatchVictoryModal: React.FC<Props> = ({
             <span>Enviar Ficha por WhatsApp a Jugadores ($0)</span>
           </button>
 
-          <div style={{ padding: '12px', background: 'rgba(255, 255, 255, 0.04)', borderRadius: 'var(--radius-md)', margin: '14px 0', border: '1px solid var(--border-subtle)', textAlign: 'center' }}>
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0 }}>
-              ℹ️ Este partido ha sido computado en el total de partidos jugados de los 4 participantes, preservando el puntaje ELO y las rachas invictas.
-            </p>
-          </div>
+          {FEATURE_FLAGS.ENABLE_COMMUNITY_ELO && (
+            <div style={{ padding: '12px', background: 'rgba(255, 255, 255, 0.04)', borderRadius: 'var(--radius-md)', margin: '14px 0', border: '1px solid var(--border-subtle)', textAlign: 'center' }}>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0 }}>
+                ℹ️ Este partido ha sido computado en el total de partidos jugados de los 4 participantes, preservando el puntaje ELO y las rachas invictas.
+              </p>
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
             <button onClick={onRematch} style={rematchBtnStyle}>
@@ -257,55 +263,55 @@ export const MatchVictoryModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* ELO Rating Changes */}
-        <div style={{ marginBottom: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
-            <Flame size={15} color="var(--gold-primary)" />
-            <span style={{ fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gold-primary)' }}>
-              Ajuste de Ranking ELO de Comunidad
-            </span>
-          </div>
-
-          <div style={eloGridStyle}>
-            {/* Team 1 Players */}
-            <div style={{ ...eloTeamCard, borderColor: state.winner === 'team1' ? 'var(--team1-primary)' : 'var(--border-subtle)' }}>
-              <div style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--team1-primary)', marginBottom: '4px' }}>
-                {teams.team1.name}
-              </div>
-              <div style={eloPlayerRow}>
-                <span>{teams.team1.player1.name}</span>
-                <span style={{ color: eloResults.team1Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                  {eloResults.team1Delta >= 0 ? `+${eloResults.team1Delta}` : eloResults.team1Delta} pts
-                </span>
-              </div>
-              <div style={eloPlayerRow}>
-                <span>{teams.team1.player2.name}</span>
-                <span style={{ color: eloResults.team1Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                  {eloResults.team1Delta >= 0 ? `+${eloResults.team1Delta}` : eloResults.team1Delta} pts
-                </span>
-              </div>
+        {/* ELO Rating Changes (solo cuando ranking ELO activo) */}
+        {FEATURE_FLAGS.ENABLE_COMMUNITY_ELO && (
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
+              <Flame size={15} color="var(--gold-primary)" />
+              <span style={{ fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--gold-primary)' }}>
+                Ajuste de Ranking ELO de Comunidad
+              </span>
             </div>
 
-            {/* Team 2 Players */}
-            <div style={{ ...eloTeamCard, borderColor: state.winner === 'team2' ? 'var(--team2-primary)' : 'var(--border-subtle)' }}>
-              <div style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--team2-primary)', marginBottom: '4px' }}>
-                {teams.team2.name}
+            <div style={eloGridStyle}>
+              <div style={{ ...eloTeamCard, borderColor: state.winner === 'team1' ? 'var(--team1-primary)' : 'var(--border-subtle)' }}>
+                <div style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--team1-primary)', marginBottom: '4px' }}>
+                  {teams.team1.name}
+                </div>
+                <div style={eloPlayerRow}>
+                  <span>{teams.team1.player1.name}</span>
+                  <span style={{ color: eloResults.team1Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                    {eloResults.team1Delta >= 0 ? `+${eloResults.team1Delta}` : eloResults.team1Delta} pts
+                  </span>
+                </div>
+                <div style={eloPlayerRow}>
+                  <span>{teams.team1.player2.name}</span>
+                  <span style={{ color: eloResults.team1Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                    {eloResults.team1Delta >= 0 ? `+${eloResults.team1Delta}` : eloResults.team1Delta} pts
+                  </span>
+                </div>
               </div>
-              <div style={eloPlayerRow}>
-                <span>{teams.team2.player1.name}</span>
-                <span style={{ color: eloResults.team2Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                  {eloResults.team2Delta >= 0 ? `+${eloResults.team2Delta}` : eloResults.team2Delta} pts
-                </span>
-              </div>
-              <div style={eloPlayerRow}>
-                <span>{teams.team2.player2.name}</span>
-                <span style={{ color: eloResults.team2Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                  {eloResults.team2Delta >= 0 ? `+${eloResults.team2Delta}` : eloResults.team2Delta} pts
-                </span>
+
+              <div style={{ ...eloTeamCard, borderColor: state.winner === 'team2' ? 'var(--team2-primary)' : 'var(--border-subtle)' }}>
+                <div style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--team2-primary)', marginBottom: '4px' }}>
+                  {teams.team2.name}
+                </div>
+                <div style={eloPlayerRow}>
+                  <span>{teams.team2.player1.name}</span>
+                  <span style={{ color: eloResults.team2Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                    {eloResults.team2Delta >= 0 ? `+${eloResults.team2Delta}` : eloResults.team2Delta} pts
+                  </span>
+                </div>
+                <div style={eloPlayerRow}>
+                  <span>{teams.team2.player2.name}</span>
+                  <span style={{ color: eloResults.team2Delta >= 0 ? '#00e676' : '#ff3d71', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                    {eloResults.team2Delta >= 0 ? `+${eloResults.team2Delta}` : eloResults.team2Delta} pts
+                  </span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Visual Share Card Button */}
         <button 
@@ -328,70 +334,74 @@ export const MatchVictoryModal: React.FC<Props> = ({
         </button>
 
         {/* Claim Guest History Banner */}
-        <div style={{
-          background: 'rgba(56, 189, 248, 0.08)',
-          border: '1px solid rgba(56, 189, 248, 0.25)',
-          borderRadius: '10px',
-          padding: '10px 14px',
-          marginBottom: '12px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '10px'
-        }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <UserCheck size={16} color="#38bdf8" />
-              <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-main)' }}>
-                ¿Jugaste como invitado escaneando el QR?
-              </span>
+        {FEATURE_FLAGS.ENABLE_COMMUNITY_ELO && (
+          <div style={{
+            background: 'rgba(56, 189, 248, 0.08)',
+            border: '1px solid rgba(56, 189, 248, 0.25)',
+            borderRadius: '10px',
+            padding: '10px 14px',
+            marginBottom: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px'
+          }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <UserCheck size={16} color="#38bdf8" />
+                <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                  ¿Jugaste como invitado escaneando el QR?
+                </span>
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                Vincula las victorias y puntos ELO de este partido a tu cuenta oficial
+              </div>
             </div>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Vincula las victorias y puntos ELO de este partido a tu cuenta oficial
-            </div>
+            <button
+              type="button"
+              onClick={() => setIsClaimModalOpen(true)}
+              style={{
+                background: '#38bdf8',
+                color: '#070a10',
+                fontWeight: 800,
+                fontSize: '0.75rem',
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: 'none',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              Reclamar Historial
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsClaimModalOpen(true)}
-            style={{
-              background: '#38bdf8',
-              color: '#070a10',
-              fontWeight: 800,
-              fontSize: '0.75rem',
-              padding: '7px 12px',
-              borderRadius: '8px',
-              border: 'none',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
-            }}
-          >
-            Reclamar Historial
-          </button>
-        </div>
+        )}
 
         {/* Player Pass Pro & Subscription Banner */}
-        <div style={proFounderCardStyle}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.72rem', fontWeight: 900, color: 'var(--gold-primary)', letterSpacing: '0.04em' }}>
-              <Crown size={14} color="var(--gold-primary)" />
-              PADELMATCH PRO • SUSCRIPCIÓN SIMPLE
-            </span>
-            <span style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--team1-primary)', background: 'rgba(0, 230, 118, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>
-              DESDE $1.665/MES
-            </span>
+        {FEATURE_FLAGS.ENABLE_SUBSCRIPTIONS && (
+          <div style={proFounderCardStyle}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.72rem', fontWeight: 900, color: 'var(--gold-primary)', letterSpacing: '0.04em' }}>
+                <Crown size={14} color="var(--gold-primary)" />
+                PADELMATCH PRO • SUSCRIPCIÓN SIMPLE
+              </span>
+              <span style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--team1-primary)', background: 'rgba(0, 230, 118, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>
+                DESDE $1.665/MES
+              </span>
+            </div>
+            <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: '4px 0 8px', lineHeight: 1.35 }}>
+              Crea partidos ilimitados, convoca grupos con lógica de Múltiplos de 4, conecta tu Smartwatch y desbloquea el análisis Día vs Noche.
+            </p>
+            <button 
+              type="button"
+              onClick={() => setIsSubscriptionModalOpen(true)}
+              style={proCtaBtnStyle}
+            >
+              <Sparkles size={14} />
+              <span>Ver Planes de Suscripción ($9.990 / 6 meses)</span>
+            </button>
           </div>
-          <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: '4px 0 8px', lineHeight: 1.35 }}>
-            Crea partidos ilimitados, convoca grupos con lógica de Múltiplos de 4, conecta tu Smartwatch y desbloquea el análisis Día vs Noche.
-          </p>
-          <button 
-            type="button"
-            onClick={() => setIsSubscriptionModalOpen(true)}
-            style={proCtaBtnStyle}
-          >
-            <Sparkles size={14} />
-            <span>Ver Planes de Suscripción ($9.990 / 6 meses)</span>
-          </button>
-        </div>
+        )}
 
         {/* Action Buttons */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
@@ -497,11 +507,15 @@ export const MatchVictoryModal: React.FC<Props> = ({
         )}
 
         {/* Subscription Plans Modal */}
-        <SubscriptionPlansModal
-          isOpen={isSubscriptionModalOpen}
-          onClose={() => setIsSubscriptionModalOpen(false)}
-          currentUser={authService.getCurrentUser()}
-        />
+        {FEATURE_FLAGS.ENABLE_SUBSCRIPTIONS && isSubscriptionModalOpen && (
+          <Suspense fallback={null}>
+            <SubscriptionPlansModal
+              isOpen={isSubscriptionModalOpen}
+              onClose={() => setIsSubscriptionModalOpen(false)}
+              currentUser={authService.getCurrentUser()}
+            />
+          </Suspense>
+        )}
 
         {/* Match Share Card HD Modal */}
         <MatchShareCardModal
